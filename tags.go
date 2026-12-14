@@ -7,6 +7,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/fieldpath"
 )
 
@@ -213,6 +214,36 @@ func RemoveTags(desired *resource.DesiredComposed, keys []string, field string) 
 
 	if numTags > 0 {
 		return desired.Resource.SetValue(path, desiredTags)
+	}
+
+	return nil
+}
+
+// ApplyTags adds, ignores and removes tags on a desired composed resource, in
+// that order. It applies every step even if an earlier one fails, and returns
+// all the errors.
+func ApplyTags(desired *resource.DesiredComposed, field string, additional TagUpdater, ignore *TagUpdater, remove []string) error {
+	var errs []error
+
+	err := MergeTags(desired, additional, field)
+	if err != nil {
+		errs = append(errs, errors.Wrap(err, "cannot add tags"))
+	}
+
+	if ignore != nil {
+		err := MergeTags(desired, *ignore, field)
+		if err != nil {
+			errs = append(errs, errors.Wrap(err, "cannot add tags to ignore"))
+		}
+	}
+
+	err = RemoveTags(desired, remove, field)
+	if err != nil {
+		errs = append(errs, errors.Wrap(err, "cannot remove tags"))
+	}
+
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
 
 	return nil

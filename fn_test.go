@@ -964,3 +964,225 @@ func TestRunFunctionInvalidLabelsChangeNothing(t *testing.T) {
 		}
 	}
 }
+
+// TestRunFunctionGCPLabelsWritten tests that the Function only returns a fatal
+// result for GCP labels that it would actually write.
+func TestRunFunctionGCPLabelsWritten(t *testing.T) {
+	manyLabels := func(n int) string {
+		labels := make([]string, 0, n)
+		for i := range n {
+			labels = append(labels, fmt.Sprintf("%q: %q", fmt.Sprintf("key%d", i), "v"))
+		}
+
+		return "{" + strings.Join(labels, ",") + "}"
+	}
+
+	cases := map[string]struct {
+		reason string
+		// input is the content of the Function input, without braces.
+		input string
+		// labels is the JSON value of spec.forProvider.labels on the desired resource.
+		labels string
+		// observed is the JSON value of status.atProvider.labels on the observed
+		// resource. Empty means the resource hasn't been observed.
+		observed   string
+		wantFatal  bool
+		wantCount  int
+		wantLabels map[string]any
+	}{
+		"NullLabels": {
+			reason:     "A resource with null labels gets the labels the Function adds, rather than crashing it",
+			input:      `"addTags": [{"type": "FromValue", "policy": "Replace", "tags": {"team": "platform"}}]`,
+			labels:     `null`,
+			wantLabels: map[string]any{"team": "platform"},
+		},
+		"RetainKeepsExistingValue": {
+			reason:     "A Retain value that wouldn't be written isn't validated",
+			input:      `"addTags": [{"type": "FromValue", "policy": "Retain", "tags": {"team": "Platform Team"}}]`,
+			labels:     `{"team": "platform"}`,
+			wantLabels: map[string]any{"team": "platform"},
+		},
+		"ReplaceWithSameValue": {
+			reason:     "A label whose value doesn't change isn't validated, because the Function didn't set it",
+			input:      `"addTags": [{"type": "FromValue", "policy": "Replace", "tags": {"Legacy": "Value"}}]`,
+			labels:     `{"Legacy": "Value"}`,
+			wantLabels: map[string]any{"Legacy": "Value"},
+		},
+		"IgnoreTagsOverwriteAddTags": {
+			reason:     "An added label that ignoreTags overwrites with a valid observed value isn't validated",
+			input:      `"addTags": [{"type": "FromValue", "policy": "Replace", "tags": {"team": "Platform"}}], "ignoreTags": [{"type": "FromValue", "policy": "Replace", "keys": ["team"]}]`,
+			labels:     `{}`,
+			observed:   `{"team": "platform"}`,
+			wantLabels: map[string]any{"team": "platform"},
+		},
+		"RemovedLabelIsNotValidated": {
+			reason:     "An invalid label that removeTags removes isn't validated, because it isn't written",
+			input:      `"addTags": [{"type": "FromValue", "policy": "Replace", "tags": {"Owner": "Alice"}}], "removeTags": [{"type": "FromValue", "keys": ["Owner"]}]`,
+			labels:     `{}`,
+			wantLabels: nil,
+		},
+		"InvalidObservedValueIsValidated": {
+			reason:    "An observed value that ignoreTags would write is validated",
+			input:     `"ignoreTags": [{"type": "FromValue", "policy": "Replace", "keys": ["team"]}]`,
+			labels:    `{}`,
+			observed:  `{"team": "Platform"}`,
+			wantFatal: true,
+		},
+		"OverLimitWithNothingToChange": {
+			reason:    "A resource that already has more labels than the limit isn't failed by a step that changes nothing",
+			input:     `"addTags": []`,
+			labels:    manyLabels(65),
+			wantCount: 65,
+		},
+		"OverLimitWithUnchangedLabels": {
+			reason:    "A resource over the limit isn't failed when the labels the Function sets are already there",
+			input:     `"addTags": [{"type": "FromValue", "policy": "Replace", "tags": {"key0": "v"}}]`,
+			labels:    manyLabels(65),
+			wantCount: 65,
+		},
+		"OverLimitButShrinking": {
+			reason:    "A resource over the limit isn't failed when the Function removes labels",
+			input:     `"removeTags": [{"type": "FromValue", "keys": ["key0", "key1"]}]`,
+			labels:    manyLabels(70),
+			wantCount: 68,
+		},
+		"OverLimitAndGrowing": {
+			reason:    "A resource over the limit is failed when the Function adds another label",
+			input:     `"addTags": [{"type": "FromValue", "policy": "Replace", "tags": {"team": "platform"}}]`,
+			labels:    manyLabels(65),
+			wantFatal: true,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			req := &fnv1.RunFunctionRequest{
+				Meta:  &fnv1.RequestMeta{Tag: "tag-manager"},
+				Input: resource.MustStructJSON(`{"apiVersion": "tag-manager.fn.crossplane.io/v1beta1", "kind": "ManagedTags", ` + tc.input + `}`),
+				Observed: &fnv1.State{
+					Composite: &fnv1.Resource{Resource: resource.MustStructJSON(`{
+						"apiVersion": "example.crossplane.io/v1", "kind": "XR", "metadata": {"name": "xr"}
+					}`)},
+				},
+				Desired: &fnv1.State{
+					Resources: map[string]*fnv1.Resource{
+						"bucket": {Resource: resource.MustStructJSON(`{
+							"apiVersion": "storage.gcp.upbound.io/v1beta1", "kind": "Bucket",
+							"metadata": {"name": "bucket"},
+							"spec": {"forProvider": {"labels": ` + tc.labels + `}}
+						}`)},
+					},
+				},
+			}
+
+			if tc.observed != "" {
+				req.Observed.Resources = map[string]*fnv1.Resource{
+					"bucket": {Resource: resource.MustStructJSON(`{
+						"apiVersion": "storage.gcp.upbound.io/v1beta1", "kind": "Bucket",
+						"metadata": {"name": "bucket"},
+						"status": {"atProvider": {"labels": ` + tc.observed + `}}
+					}`)},
+				}
+			}
+
+			f, err := NewFunction(logging.NewNopLogger(), response.DefaultTTL)
+			if err != nil {
+				t.Fatalf("NewFunction(...): %v", err)
+			}
+
+			rsp, err := f.RunFunction(context.Background(), req)
+			if err != nil {
+				t.Fatalf("%s\nf.RunFunction(...): unexpected error: %v", tc.reason, err)
+			}
+
+			var fatal string
+
+			for _, r := range rsp.GetResults() {
+				if r.GetSeverity() == fnv1.Severity_SEVERITY_FATAL {
+					fatal = r.GetMessage()
+				}
+			}
+
+			if tc.wantFatal != (fatal != "") {
+				t.Fatalf("%s\nf.RunFunction(...): want fatal result: %t, got message %q", tc.reason, tc.wantFatal, fatal)
+			}
+
+			if tc.wantFatal {
+				return
+			}
+
+			forProvider, _ := rsp.GetDesired().GetResources()["bucket"].GetResource().AsMap()["spec"].(map[string]any)["forProvider"].(map[string]any)
+			got, _ := forProvider["labels"].(map[string]any)
+
+			if tc.wantCount > 0 {
+				if len(got) != tc.wantCount {
+					t.Errorf("%s\nf.RunFunction(...): got %d labels, want %d", tc.reason, len(got), tc.wantCount)
+				}
+
+				return
+			}
+
+			if len(tc.wantLabels) == 0 && len(got) == 0 {
+				return
+			}
+
+			if diff := cmp.Diff(tc.wantLabels, got); diff != "" {
+				t.Errorf("%s\nf.RunFunction(...): labels: -want, +got:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestRunFunctionInvalidLabelsNamesSameResource(t *testing.T) {
+	bucket := func(name string) *fnv1.Resource {
+		return &fnv1.Resource{Resource: resource.MustStructJSON(`{
+			"apiVersion": "storage.gcp.upbound.io/v1beta1", "kind": "Bucket",
+			"metadata": {"name": "` + name + `"}, "spec": {"forProvider": {}}
+		}`)}
+	}
+
+	req := &fnv1.RunFunctionRequest{
+		Meta: &fnv1.RequestMeta{Tag: "tag-manager"},
+		Input: resource.MustStructJSON(`{
+			"apiVersion": "tag-manager.fn.crossplane.io/v1beta1",
+			"kind": "ManagedTags",
+			"addTags": [{"type": "FromValue", "policy": "Replace", "tags": {"Environment": "prod"}}]
+		}`),
+		Observed: &fnv1.State{
+			Composite: &fnv1.Resource{Resource: resource.MustStructJSON(`{
+				"apiVersion": "example.crossplane.io/v1", "kind": "XR", "metadata": {"name": "xr"}
+			}`)},
+		},
+		Desired: &fnv1.State{
+			Resources: map[string]*fnv1.Resource{
+				"delta": bucket("delta"), "alpha": bucket("alpha"), "charlie": bucket("charlie"), "bravo": bucket("bravo"),
+			},
+		},
+	}
+
+	f, err := NewFunction(logging.NewNopLogger(), response.DefaultTTL)
+	if err != nil {
+		t.Fatalf("NewFunction(...): %v", err)
+	}
+
+	// Map iteration order is random, so run enough times that an unstable
+	// message would be seen.
+	for range 50 {
+		rsp, err := f.RunFunction(context.Background(), req)
+		if err != nil {
+			t.Fatalf("f.RunFunction(...): unexpected error: %v", err)
+		}
+
+		var fatal string
+
+		for _, r := range rsp.GetResults() {
+			if r.GetSeverity() == fnv1.Severity_SEVERITY_FATAL {
+				fatal = r.GetMessage()
+			}
+		}
+
+		if !strings.Contains(fatal, `"alpha"`) {
+			t.Fatalf("f.RunFunction(...): fatal message %q should name the first invalid resource by name, \"alpha\"", fatal)
+		}
+	}
+}

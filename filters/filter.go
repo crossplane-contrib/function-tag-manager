@@ -2,6 +2,7 @@
 package filters
 
 import (
+	"maps"
 	"regexp"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
@@ -30,10 +31,13 @@ type TagFields struct {
 	// Observed is the name of the status.atProvider field that holds the tags
 	// that exist on the external resource, including any set outside Crossplane.
 	Observed string
+	// Rules are the limits the provider places on the tags, or nil if it has
+	// none.
+	Rules *Rules
 }
 
-// ResourceFilter maps a resource's GroupKind to the fields that hold its tags.
-// Resources that don't support tags are not present.
+// ResourceFilter maps a resource's GroupKind to the fields that hold its tags,
+// and the rules for them. Resources that don't support tags are not present.
 type ResourceFilter map[string]TagFields
 
 // ProviderFilter indicates which of a provider's resources support tags,
@@ -59,8 +63,10 @@ func NewProviderFilter(field string, resources map[string]bool) ProviderFilter {
 // WithObservedField returns a copy of the ProviderFilter that reads existing
 // tags from status.atProvider.<observed>. Use it when a provider reports the
 // tags that exist on the external resource somewhere other than the field it
-// accepts them in, for example Terraform-based GCP resources, where labels set
-// outside Crossplane appear in effectiveLabels rather than labels.
+// accepts them in. GCP resources don't need it: the provider manages only the
+// labels in its configuration, so labels set outside Crossplane are kept without
+// ignoreTags, and status.atProvider.labels reports the current value of the
+// labels that are in the configuration.
 func (pf ProviderFilter) WithObservedField(observed string) ProviderFilter {
 	pf.ObservedField = observed
 	return pf
@@ -72,13 +78,45 @@ func (pf ProviderFilter) WithRules(rules Rules) ProviderFilter {
 	return pf
 }
 
+// WithoutResources returns a copy of the ProviderFilter in which the given
+// GroupKinds don't support tags. Use it for resources that have a field with
+// the provider's field name that doesn't hold tags. It's applied in code, rather
+// than in the generated filter, so regenerating the filter doesn't undo it.
+func (pf ProviderFilter) WithoutResources(groupKinds ...string) ProviderFilter {
+	resources := maps.Clone(pf.Resources)
+
+	for _, gk := range groupKinds {
+		if _, ok := resources[gk]; ok {
+			resources[gk] = false
+		}
+	}
+
+	pf.Resources = resources
+
+	return pf
+}
+
+// notLabels are the GCP resources that have a labels field that doesn't hold
+// GCP labels, so the function must not manage it.
+var notLabels = []string{
+	// labels holds the channel's configuration, such as email_address. Its
+	// resource labels are in userLabels.
+	"monitoring.gcp.upbound.io/NotificationChannel",
+	"monitoring.gcp.m.upbound.io/NotificationChannel",
+	// labels is a small set of fixed keys with empty values, some of which
+	// can't be removed once added.
+	"cloudidentity.gcp.upbound.io/Group",
+	"cloudidentity.gcp.m.upbound.io/Group",
+}
+
 // allProviders returns the filters for all supported providers.
 func allProviders() []ProviderFilter {
 	return []ProviderFilter{
 		NewAWSResourceFilter(),
 		NewAzureResourceFilter(),
-		// Rules are set here so regenerating the filter doesn't remove them.
-		NewGCPResourceFilter().WithRules(GCPLabelRules()),
+		// The exclusions and rules are set here so regenerating the filter
+		// doesn't remove them.
+		NewGCPResourceFilter().WithoutResources(notLabels...).WithRules(GCPLabelRules()),
 	}
 }
 
@@ -124,35 +162,10 @@ func newResourceFilter(providers ...ProviderFilter) (ResourceFilter, error) {
 			listed[groupKind] = true
 
 			if supported {
-				all[groupKind] = TagFields{Spec: pf.Field, Observed: observed}
+				all[groupKind] = TagFields{Spec: pf.Field, Observed: observed, Rules: pf.Rules}
 			}
 		}
 	}
 
 	return all, nil
-}
-
-// NewResourceRules returns the rules for the tags of resources that support
-// tags. Resources whose provider has no rules are absent.
-func NewResourceRules() ResourceRules {
-	return newResourceRules(allProviders()...)
-}
-
-// newResourceRules merges the rules of each provider.
-func newResourceRules(providers ...ProviderFilter) ResourceRules {
-	all := make(ResourceRules)
-
-	for _, pf := range providers {
-		if pf.Rules == nil {
-			continue
-		}
-
-		for groupKind, supported := range pf.Resources {
-			if supported {
-				all[groupKind] = *pf.Rules
-			}
-		}
-	}
-
-	return all
 }

@@ -229,11 +229,19 @@ API validation error.
 
 GCP calls tags `labels`, so for GCP resources the function reads and writes `spec.forProvider.labels`
 (and `status.atProvider.labels` for `ignoreTags`). The function's inputs are unchanged: `addTags`,
-`ignoreTags` and `removeTags` apply to a resource's labels exactly as they apply to tags elsewhere.
+`ignoreTags` and `removeTags` apply to the labels in a resource's `spec.forProvider`. Labels differ from
+tags elsewhere in two ways, which are described below: GCP checks the labels you add, and labels set
+outside Crossplane are not managed by the provider.
 
-A scan of the v3.1.0 GCP provider shows that 112 resource kinds have both a `labels` map and a
-`status.atProvider.labels` map, which `ignoreTags` reads, and 313 do not. Both Cluster-scoped (`gcp.upbound.io`) and Namespace-scoped
-(`gcp.m.upbound.io`) API groups are supported.
+A scan of the v3.1.0 GCP provider shows that 112 managed resource kinds have both a `labels` map and a
+`status.atProvider.labels` map, which `ignoreTags` reads, and 308 do not. The same kinds are supported in both the
+Cluster-scoped (`gcp.upbound.io`) and Namespace-scoped (`gcp.m.upbound.io`) API groups. Each scope also has
+`ProviderConfig` kinds, which don't manage resources and are never changed.
+
+Two of the 112 kinds are not managed, in either scope: `monitoring/NotificationChannel`, whose `labels`
+hold the channel's configuration, and `cloudidentity/Group`, whose `labels` are a small set of fixed keys.
+They are excluded in code (`allProviders()` in [filters/filter.go](filters/filter.go)), so regenerating the
+filter doesn't undo it. The function manages the other 110 kinds in each scope.
 
 The GCP Provider CRDs were scanned using the same generator, with `--field=labels --observed-field=labels`, to create the list in [filters/zz_provider-upjet-gcp.go](filters/zz_provider-upjet-gcp.go).
 
@@ -246,16 +254,26 @@ Some things to be aware of:
 - GCP has requirements for labels, and the function checks the labels it adds to GCP resources
   against them: keys are 1 to 63 characters, start with a lowercase letter, and, like values,
   contain only lowercase letters (international characters are allowed), numbers, underscores and
-  dashes. Values can be empty and are at most 63 characters. A resource can have at most 64 labels.
-  If a label breaks a requirement, the function returns a fatal result that names the composed
+  dashes. Values can be empty and are at most 63 characters. A resource can have at most 64 labels
+  in its desired spec. The limit covers only the labels in the desired spec, not every label on the
+  GCP resource, which can also have labels set outside Crossplane or added by the provider, and
+  some kinds have a lower limit of their own. If a label breaks a requirement, the function returns a fatal result that names the composed
   resource, the label and the requirement, and no resources are changed by that step. This applies
   to every GCP resource in the Composition, so a key such as `Environment` that is fine for AWS will
-  stop the pipeline when it is added to a GCP resource. Labels that were already on the resource
-  before the function ran are not checked, but they count towards the limit of 64. AWS and Azure
-  tags are not validated.
-- GCP `labels` are non-authoritative: labels added to a resource outside of Crossplane don't cause
-  drift. `ignoreTags` still reads `status.atProvider.labels`, which holds the labels that Crossplane
-  is managing on the resource.
+  stop the pipeline when it is added to a GCP resource. Only labels that the function would write
+  are checked: a label that is retained, overwritten by `ignoreTags` or removed by `removeTags` is
+  not. Labels that were already on the resource before the function ran are not checked, but they
+  count towards the limit of 64. The limit is only checked when the function increases the number
+  of labels, so a resource that already has more than 64 labels isn't failed by a step that changes
+  nothing. AWS and Azure tags are not validated.
+- GCP `labels` are non-authoritative: the provider manages only the keys in its configuration, so
+  labels that are set on a resource outside of Crossplane are kept, and don't cause drift, without
+  `ignoreTags`. This is different from AWS tags. `status.atProvider.labels` reports the current value
+  in GCP of the keys that are in the configuration, so `ignoreTags` works for keys that the function
+  also sets. It can't see a key that already exists on the resource but isn't in the configuration yet,
+  so the first write of such a key sets the function's value. `removeTags` can only remove labels from
+  the desired spec. It can't remove labels set outside Crossplane, because the provider doesn't manage
+  them.
 
 ### Regenerating Filters
 
@@ -273,11 +291,9 @@ for a different field when a provider doesn't call it `tags`; the field name is 
 generated filter so the function knows which field to manage for that provider's resources.
 
 Some providers report the tags that exist on the external resource in a different field than the one
-they accept tags in. For example, Terraform-based GCP resources only list the labels you configured in
-`status.atProvider.labels`, and labels set outside Crossplane appear in `status.atProvider.effectiveLabels`.
-`ignoreTags` reads the existing tags from `status.atProvider`, so pass `--observed-field` (for example
-`--field=labels --observed-field=effectiveLabels`) to read them from that field instead. It defaults to
-the value of `--field`. When `--observed-field` is set, a resource is only marked as supporting tags if
+they accept tags in. `ignoreTags` reads the existing tags from `status.atProvider`, so pass
+`--observed-field` to read them from that field instead. It defaults to the value of `--field`. GCP
+doesn't need it: see [GCP Resources](#gcp-resources). When `--observed-field` is set, a resource is only marked as supporting tags if
 its CRD has both `spec.forProvider.<field>` and `status.atProvider.<observed-field>`. Both flags must be a
 single field name, not a dotted path.
 

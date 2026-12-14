@@ -20,9 +20,6 @@ type Rules struct {
 	ValidateTag func(key, value string) error
 }
 
-// ResourceRules maps a resource's GroupKind to the Rules for its tags.
-type ResourceRules map[string]Rules
-
 // GCPLabelRules returns the requirements for GCP labels, see
 // https://cloud.google.com/resource-manager/docs/labels-overview
 func GCPLabelRules() Rules {

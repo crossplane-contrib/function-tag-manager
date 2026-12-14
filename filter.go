@@ -29,48 +29,59 @@ func groupKind(desired *resource.DesiredComposed) string {
 	return gvk.Group + "/" + gvk.Kind
 }
 
-// ManagedRules returns the rules for the tags of a resource, and true if its
-// provider has any.
-func ManagedRules(desired *resource.DesiredComposed, rules filters.ResourceRules) (filters.Rules, bool) {
-	r, ok := rules[groupKind(desired)]
-	return r, ok
-}
+// ValidateTags checks the tags the Function would write to a resource against
+// the rules of its provider. It applies the real tag changes to a copy of the
+// resource, then checks only the tags that are new or have a new value, so tags
+// that aren't written, such as those that are retained, overwritten by
+// ignoreTags or removed, aren't checked. The limit on the number of tags is
+// checked only when the Function increases the number of tags on the resource.
+func ValidateTags(desired *resource.DesiredComposed, rules filters.Rules, field string, additional TagUpdater, ignore *TagUpdater, removing []string) error {
+	before := currentTags(desired, field)
 
-// ValidateTags checks the tags being added to a resource against the rules of
-// its provider. Tags already on the resource aren't checked, but they count
-// towards the total number of tags.
-func ValidateTags(desired *resource.DesiredComposed, rules filters.Rules, field string, adding []v1beta1.Tags, removing []string) error {
-	final := v1beta1.Tags{}
+	updated := &resource.DesiredComposed{Resource: desired.Resource.DeepCopy()}
 
-	_ = fieldpath.Pave(desired.Resource.Object).GetValueInto("spec.forProvider."+field, &final)
+	// An error here is logged when the tags are applied for real. Validate
+	// whatever tags result.
+	_ = ApplyTags(updated, field, additional, ignore, removing)
 
-	for _, tags := range adding {
-		keys := make([]string, 0, len(tags))
-		for k := range tags {
+	after := currentTags(updated, field)
+
+	if rules.ValidateTag != nil {
+		keys := make([]string, 0, len(after))
+		for k := range after {
 			keys = append(keys, k)
 		}
 
 		slices.Sort(keys)
 
 		for _, k := range keys {
-			if rules.ValidateTag != nil {
-				err := rules.ValidateTag(k, tags[k])
-				if err != nil {
-					return errors.Wrapf(err, "cannot add tag %q", k)
-				}
+			if v, ok := before[k]; ok && v == after[k] {
+				continue
 			}
 
-			final[k] = tags[k]
+			err := rules.ValidateTag(k, after[k])
+			if err != nil {
+				return errors.Wrapf(err, "cannot add tag %q", k)
+			}
 		}
 	}
 
-	for _, k := range removing {
-		delete(final, k)
-	}
-
-	if rules.MaxTags > 0 && len(final) > rules.MaxTags {
-		return errors.Errorf("the resource would have %d tags, more than the limit of %d", len(final), rules.MaxTags)
+	if rules.MaxTags > 0 && len(after) > rules.MaxTags && len(after) > len(before) {
+		return errors.Errorf("the resource would have %d tags, more than the limit of %d", len(after), rules.MaxTags)
 	}
 
 	return nil
+}
+
+// currentTags returns the tags in a field of a desired composed resource. It
+// returns an empty map if the field is missing or null.
+func currentTags(desired *resource.DesiredComposed, field string) v1beta1.Tags {
+	tags := v1beta1.Tags{}
+
+	_ = fieldpath.Pave(desired.Resource.Object).GetValueInto("spec.forProvider."+field, &tags)
+	if tags == nil {
+		return v1beta1.Tags{}
+	}
+
+	return tags
 }

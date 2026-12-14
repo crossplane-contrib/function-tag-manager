@@ -51,25 +51,3 @@ func TestGCPLabelRulesMaxTags(t *testing.T) {
 		t.Errorf("GCPLabelRules().MaxTags = %d, want %d", got, want)
 	}
 }
-
-func TestNewResourceRules(t *testing.T) {
-	got := NewResourceRules()
-
-	if _, ok := got["storage.gcp.upbound.io/Bucket"]; !ok {
-		t.Error("NewResourceRules(): no rules for a GCP resource that supports labels")
-	}
-
-	if _, ok := got["storage.gcp.m.upbound.io/Bucket"]; !ok {
-		t.Error("NewResourceRules(): no rules for a namespaced GCP resource that supports labels")
-	}
-
-	for _, groupKind := range []string{
-		"storage.gcp.upbound.io/BucketACL", // GCP, but doesn't support labels.
-		"acm.aws.upbound.io/Certificate",
-		"analysisservices.azure.upbound.io/Server",
-	} {
-		if _, ok := got[groupKind]; ok {
-			t.Errorf("NewResourceRules(): unexpected rules for %q", groupKind)
-		}
-	}
-}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,8 +31,6 @@ type Function struct {
 	// filter determines which composed resources support tags, and which
 	// fields hold them. It's built once, rather than on every request.
 	filter filters.ResourceFilter
-	// rules are the limits providers place on tags.
-	rules filters.ResourceRules
 }
 
 // NewFunction returns a Function that manages tags on the resources in the
@@ -42,7 +42,7 @@ func NewFunction(log logging.Logger, ttl time.Duration) (*Function, error) {
 		return nil, errors.Wrap(err, "cannot build resource filter")
 	}
 
-	return &Function{log: log, ttl: ttl, filter: filter, rules: filters.NewResourceRules()}, nil
+	return &Function{log: log, ttl: ttl, filter: filter}, nil
 }
 
 // RunFunction runs the Function.
@@ -119,26 +119,9 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 	}
 
 	for name, p := range plans {
-		desired := desiredComposed[name]
-
-		err := MergeTags(desired, additionalTags, p.fields.Spec)
+		err := ApplyTags(desiredComposed[name], p.fields.Spec, additionalTags, p.ignoreTags, removeTags)
 		if err != nil {
-			f.log.Debug("error adding tags", "resource", string(name), "error", err.Error())
-		}
-
-		if p.ignoreTags != nil {
-			err := MergeTags(desired, *p.ignoreTags, p.fields.Spec)
-			if err != nil {
-				f.log.Debug("error adding tags to ignore", "resource", string(name), "error", err.Error())
-			}
-		}
-
-		// Remove tags
-		if len(removeTags) > 0 {
-			err := RemoveTags(desired, removeTags, p.fields.Spec)
-			if err != nil {
-				f.log.Debug("error removing tags", "resource", string(name), "error", err.Error())
-			}
+			f.log.Debug("error applying tags", "resource", string(name), "error", err.Error())
 		}
 	}
 
@@ -183,7 +166,11 @@ type TagPlan struct {
 func (f *Function) PlanTags(in *v1beta1.ManagedTags, oxr *resource.Composite, env *unstructured.Unstructured, desiredComposed map[resource.Name]*resource.DesiredComposed, observedComposed map[resource.Name]resource.ObservedComposed, additionalTags TagUpdater, removeTags []string) (map[resource.Name]TagPlan, error) {
 	plans := make(map[resource.Name]TagPlan, len(desiredComposed))
 
-	for name, desired := range desiredComposed {
+	// Check resources in name order, so that when several are invalid the error
+	// names the same one every time.
+	for _, name := range slices.Sorted(maps.Keys(desiredComposed)) {
+		desired := desiredComposed[name]
+
 		if IgnoreResource(desired) {
 			f.log.Debug("skipping resource due to ignore annotation or label", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
 			continue
@@ -202,14 +189,8 @@ func (f *Function) PlanTags(in *v1beta1.ManagedTags, oxr *resource.Composite, en
 			p.ignoreTags = f.ResolveIgnoreTags(in.IgnoreTags, oxr, &observed, env, fields.Observed)
 		}
 
-		rules, ok := ManagedRules(desired, f.rules)
-		if ok {
-			adding := []v1beta1.Tags{additionalTags.Retain, additionalTags.Replace}
-			if p.ignoreTags != nil {
-				adding = append(adding, p.ignoreTags.Retain, p.ignoreTags.Replace)
-			}
-
-			err := ValidateTags(desired, rules, fields.Spec, adding, removeTags)
+		if fields.Rules != nil {
+			err := ValidateTags(desired, *fields.Rules, fields.Spec, additionalTags, p.ignoreTags, removeTags)
 			if err != nil {
 				return nil, errors.Wrapf(err, "invalid tags for composed resource %q (%s)", string(name), groupKind(desired))
 			}
