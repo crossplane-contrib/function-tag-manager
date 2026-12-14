@@ -685,7 +685,7 @@ func TestRunFunctionGCP(t *testing.T) {
 					"apiVersion": "storage.gcp.upbound.io/v1beta1",
 					"kind": "Bucket",
 					"metadata": {"name": "bucket"},
-					"spec": {"forProvider": {"labels": {"existing": "label", "remove": "me"}}}
+					"spec": {"forProvider": {"labels": {"existing": "label", "remove": "me", "external": "from-xr"}}}
 				}`)},
 				"namespacedBucket": {Resource: resource.MustStructJSON(`{
 					"apiVersion": "storage.gcp.m.upbound.io/v1beta1",
