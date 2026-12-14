@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -109,40 +111,17 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 	// Resolve tags to remove once for all resources (doesn't depend on individual resources)
 	removeTags := f.ResolveRemoveTags(in.RemoveTags, oxr, env)
 
-	for name, desired := range desiredComposed {
-		if IgnoreResource(desired) {
-			f.log.Debug("skipping resource due to ignore annotation or label", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
-			continue
-		}
+	// Check every resource before changing any
+	plans, err := f.PlanTags(in, oxr, env, desiredComposed, observedComposed, additionalTags, removeTags)
+	if err != nil {
+		response.Fatal(rsp, err)
+		return rsp, nil
+	}
 
-		fields, ok := ManagedField(desired, f.filter)
-		if !ok {
-			f.log.Debug("skipping resource that doesn't support tags", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
-			continue
-		}
-
-		err := MergeTags(desired, additionalTags, fields.Spec)
+	for name, p := range plans {
+		err := ApplyTags(desiredComposed[name], p.fields.Spec, additionalTags, p.ignoreTags, removeTags)
 		if err != nil {
-			f.log.Debug("error adding tags", "resource", string(name), "error", err.Error())
-		}
-
-		// Ignore tags only if there is an existing Composed resource with tags in the status
-		if observed, ok := observedComposed[name]; ok {
-			ignoreTags := f.ResolveIgnoreTags(in.IgnoreTags, oxr, &observed, env, fields.Observed)
-			if ignoreTags != nil {
-				err := MergeTags(desired, *ignoreTags, fields.Spec)
-				if err != nil {
-					f.log.Debug("error adding tags to ignore", "resource", string(name), "error", err.Error())
-				}
-			}
-		}
-
-		// Remove tags
-		if len(removeTags) > 0 {
-			err := RemoveTags(desired, removeTags, fields.Spec)
-			if err != nil {
-				f.log.Debug("error removing tags", "resource", string(name), "error", err.Error())
-			}
+			f.log.Debug("error applying tags", "resource", string(name), "error", err.Error())
 		}
 	}
 
@@ -174,6 +153,53 @@ func resolveTTL(ttl string, def time.Duration) (time.Duration, error) {
 	}
 
 	return dur, nil
+}
+
+// TagPlan is what the Function will do to a desired composed resource.
+type TagPlan struct {
+	fields     filters.TagFields
+	ignoreTags *TagUpdater
+}
+
+// PlanTags decides which desired composed resources to change, and returns an
+// error if the tags to add aren't valid for the resource's provider.
+func (f *Function) PlanTags(in *v1beta1.ManagedTags, oxr *resource.Composite, env *unstructured.Unstructured, desiredComposed map[resource.Name]*resource.DesiredComposed, observedComposed map[resource.Name]resource.ObservedComposed, additionalTags TagUpdater, removeTags []string) (map[resource.Name]TagPlan, error) {
+	plans := make(map[resource.Name]TagPlan, len(desiredComposed))
+
+	// Check resources in name order, so that when several are invalid the error
+	// names the same one every time.
+	for _, name := range slices.Sorted(maps.Keys(desiredComposed)) {
+		desired := desiredComposed[name]
+
+		if IgnoreResource(desired) {
+			f.log.Debug("skipping resource due to ignore annotation or label", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
+			continue
+		}
+
+		fields, ok := ManagedField(desired, f.filter)
+		if !ok {
+			f.log.Debug("skipping resource that doesn't support tags", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
+			continue
+		}
+
+		p := TagPlan{fields: fields}
+
+		// Ignore tags only if there is an existing Composed resource with tags in the status
+		if observed, ok := observedComposed[name]; ok {
+			p.ignoreTags = f.ResolveIgnoreTags(in.IgnoreTags, oxr, &observed, env, fields.Observed)
+		}
+
+		if fields.Rules != nil {
+			err := ValidateTags(desired, *fields.Rules, fields.Spec, additionalTags, p.ignoreTags, removeTags)
+			if err != nil {
+				return nil, errors.Wrapf(err, "invalid tags for composed resource %q (%s)", string(name), groupKind(desired))
+			}
+		}
+
+		plans[name] = p
+	}
+
+	return plans, nil
 }
 
 // IgnoreResource whether this resource has a label or annotation set to ignore.
