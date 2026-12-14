@@ -96,17 +96,19 @@ func (pf ProviderFilter) WithoutResources(groupKinds ...string) ProviderFilter {
 	return pf
 }
 
-// notLabels are the GCP resources that have a labels field that doesn't hold
-// GCP labels, so the function must not manage it.
-var notLabels = []string{
-	// labels holds the channel's configuration, such as email_address. Its
-	// resource labels are in userLabels.
-	"monitoring.gcp.upbound.io/NotificationChannel",
-	"monitoring.gcp.m.upbound.io/NotificationChannel",
-	// labels is a small set of fixed keys with empty values, some of which
-	// can't be removed once added.
-	"cloudidentity.gcp.upbound.io/Group",
-	"cloudidentity.gcp.m.upbound.io/Group",
+// gcpNotLabels returns the GCP resources that have a labels field that doesn't
+// hold GCP labels, so the function must not manage it.
+func gcpNotLabels() []string {
+	return []string{
+		// labels holds the channel's configuration, such as email_address. Its
+		// resource labels are in userLabels.
+		"monitoring.gcp.upbound.io/NotificationChannel",
+		"monitoring.gcp.m.upbound.io/NotificationChannel",
+		// labels is a small set of fixed keys with empty values, some of which
+		// can't be removed once added.
+		"cloudidentity.gcp.upbound.io/Group",
+		"cloudidentity.gcp.m.upbound.io/Group",
+	}
 }
 
 // allProviders returns the filters for all supported providers.
@@ -116,7 +118,7 @@ func allProviders() []ProviderFilter {
 		NewAzureResourceFilter(),
 		// The exclusions and rules are set here so regenerating the filter
 		// doesn't remove them.
-		NewGCPResourceFilter().WithoutResources(notLabels...).WithRules(GCPLabelRules()),
+		NewGCPResourceFilter().WithoutResources(gcpNotLabels()...).WithRules(GCPLabelRules()),
 	}
 }
 
