@@ -9,7 +9,7 @@ import (
 	"github.com/crossplane-contrib/function-tag-manager/cmd/generator/render"
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/util"
-	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	extv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
