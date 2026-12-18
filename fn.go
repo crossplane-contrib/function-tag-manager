@@ -71,6 +71,12 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		return rsp, nil
 	}
 
+	log := f.log.WithValues(
+		"xr-d", oxr.Resource.GetAPIVersion(),
+		"xr-kind", oxr.Resource.GetKind(),
+		"xr-name", oxr.Resource.GetName(),
+	)
+
 	env := &unstructured.Unstructured{}
 	if v, ok := request.GetContextKey(req, fncontext.KeyEnvironment); ok {
 		err := resource.AsObject(v.GetStructValue(), env)
@@ -79,14 +85,8 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 			return rsp, nil
 		}
 
-		f.log.Debug("Loaded Composition environment from Function context", "context-key", fncontext.KeyEnvironment)
+		log.Debug("Loaded Composition environment from Function context", "context-key", fncontext.KeyEnvironment)
 	}
-
-	f.log.WithValues(
-		"xr-d", oxr.Resource.GetAPIVersion(),
-		"xr-kind", oxr.Resource.GetKind(),
-		"xr-name", oxr.Resource.GetName(),
-	)
 
 	// Process all the AddTags into 2 groups based on Policy: Replace or Retain
 	// we also need to resolve any tags coming from a Composite fieldpath
@@ -111,19 +111,19 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 
 	for name, desired := range desiredComposed {
 		if IgnoreResource(desired) {
-			f.log.Debug("skipping resource due to ignore annotation or label", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
+			log.Debug("skipping resource due to ignore annotation or label", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
 			continue
 		}
 
 		fields, ok := ManagedField(desired, f.filter)
 		if !ok {
-			f.log.Debug("skipping resource that doesn't support tags", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
+			log.Debug("skipping resource that doesn't support tags", "resource", string(name), "gvk", desired.Resource.GroupVersionKind().String())
 			continue
 		}
 
 		err := MergeTags(desired, additionalTags, fields.Spec)
 		if err != nil {
-			f.log.Debug("error adding tags", "resource", string(name), "error", err.Error())
+			log.Debug("error adding tags", "resource", string(name), "error", err.Error())
 		}
 
 		// Ignore tags only if there is an existing Composed resource with tags in the status
@@ -132,7 +132,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 			if ignoreTags != nil {
 				err := MergeTags(desired, *ignoreTags, fields.Spec)
 				if err != nil {
-					f.log.Debug("error adding tags to ignore", "resource", string(name), "error", err.Error())
+					log.Debug("error adding tags to ignore", "resource", string(name), "error", err.Error())
 				}
 			}
 		}
@@ -141,7 +141,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		if len(removeTags) > 0 {
 			err := RemoveTags(desired, removeTags, fields.Spec)
 			if err != nil {
-				f.log.Debug("error removing tags", "resource", string(name), "error", err.Error())
+				log.Debug("error removing tags", "resource", string(name), "error", err.Error())
 			}
 		}
 	}
@@ -152,7 +152,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		return rsp, nil
 	}
 
-	response.Normalf(rsp, "Successfully Processed tags")
+	log.Debug("Successfully processed tags")
 
 	return rsp, nil
 }
