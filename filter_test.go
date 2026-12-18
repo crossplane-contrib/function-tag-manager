@@ -7,7 +7,6 @@ import (
 	"github.com/crossplane/function-sdk-go/resource"
 	"github.com/crossplane/function-sdk-go/resource/composed"
 	"github.com/google/go-cmp/cmp"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func TestManagedField(t *testing.T) {
@@ -33,7 +32,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Kubernetes GVK is invalid",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"metadata": map[string]any{
 								"name": "test-resource",
@@ -47,7 +46,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -57,7 +56,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Filter Due to API group",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -73,7 +72,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -83,7 +82,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include due to API group",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "ec2.aws.upbound.io/v1beta1",
 							"kind":       "VPC",
@@ -96,7 +95,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -107,7 +106,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Return the field configured for the resource's provider",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "Thing",
@@ -115,7 +114,7 @@ func TestManagedField(t *testing.T) {
 								"name": "test-resource",
 							},
 						},
-					}},
+					},
 				},
 				filter: filters.ResourceFilter{"example.crossplane.io/Thing": {Spec: "labels", Observed: "labels"}},
 			},
@@ -126,7 +125,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Return the observed field when it differs from the spec field",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "Thing",
@@ -134,7 +133,7 @@ func TestManagedField(t *testing.T) {
 								"name": "test-resource",
 							},
 						},
-					}},
+					},
 				},
 				filter: filters.ResourceFilter{"example.crossplane.io/Thing": {Spec: "labels", Observed: "effectiveLabels"}},
 			},
@@ -146,7 +145,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Filter Kinds that don't support tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "aws.upbound.io/v1beta1",
 							"kind":       "ProviderConfig",
@@ -154,7 +153,7 @@ func TestManagedField(t *testing.T) {
 								"name": "test-resource",
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -164,7 +163,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Filter Resources that aren't a Managed Resources",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "aws.upbound.io/v1beta1",
 							"kind":       "NotAnMR",
@@ -177,7 +176,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -187,7 +186,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include resources with .m namespaced groups that support tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "acm.aws.m.upbound.io/v1beta2",
 							"kind":       "Certificate",
@@ -200,7 +199,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -211,7 +210,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Exclude resources with .m namespaced groups that don't support tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "acmpca.aws.m.upbound.io/v1beta1",
 							"kind":       "Certificate",
@@ -224,7 +223,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -234,7 +233,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include Amplify App with .m namespaced group that supports tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "amplify.aws.m.upbound.io/v1beta2",
 							"kind":       "App",
@@ -247,7 +246,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -258,7 +257,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include Azure ResourceGroup that supports tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "azure.upbound.io/v1beta1",
 							"kind":       "ResourceGroup",
@@ -271,7 +270,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -282,7 +281,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include Azure ResourceGroup with .m namespaced group that supports tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "azure.m.upbound.io/v1beta1",
 							"kind":       "ResourceGroup",
@@ -295,7 +294,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -306,7 +305,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include Azure Automation Account that supports tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "automation.azure.upbound.io/v1beta1",
 							"kind":       "Account",
@@ -320,7 +319,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -331,7 +330,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include Azure Automation Account with .m namespaced group that supports tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "automation.azure.m.upbound.io/v1beta2",
 							"kind":       "Account",
@@ -345,7 +344,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -356,7 +355,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Exclude Azure API Management API that doesn't support tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "apimanagement.azure.upbound.io/v1beta1",
 							"kind":       "API",
@@ -369,7 +368,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -379,7 +378,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Exclude Azure API Management API with .m namespaced group that doesn't support tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "apimanagement.azure.m.upbound.io/v1beta1",
 							"kind":       "API",
@@ -392,7 +391,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -402,7 +401,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include Azure Monitor Alert Processing Rule that supports tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "alertsmanagement.azure.m.upbound.io/v1beta1",
 							"kind":       "MonitorAlertProcessingRuleActionGroup",
@@ -415,7 +414,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},
@@ -426,7 +425,7 @@ func TestManagedField(t *testing.T) {
 			reason: "Include Azure App Configuration that supports tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "appconfiguration.azure.m.upbound.io/v1beta2",
 							"kind":       "Configuration",
@@ -440,7 +439,7 @@ func TestManagedField(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				filter: ResourceFilter,
 			},

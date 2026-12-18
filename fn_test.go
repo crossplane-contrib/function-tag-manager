@@ -14,7 +14,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/durationpb"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 )
@@ -427,7 +426,7 @@ func TestIgnoreResource(t *testing.T) {
 			reason: "A resource without Annotation or Label set to true returns false",
 			args: args{
 				res: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -435,7 +434,7 @@ func TestIgnoreResource(t *testing.T) {
 								"name": "test-resource",
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: false,
@@ -445,15 +444,13 @@ func TestIgnoreResource(t *testing.T) {
 			args: args{
 				res: &resource.DesiredComposed{
 					Resource: &composed.Unstructured{
-						Unstructured: unstructured.Unstructured{
-							Object: map[string]any{
-								"apiVersion": "example.crossplane.io/v1",
-								"kind":       "TagManager",
-								"metadata": map[string]any{
-									"name": "test-resource",
-									"annotations": map[string]any{
-										IgnoreResourceAnnotation: "True",
-									},
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"metadata": map[string]any{
+								"name": "test-resource",
+								"annotations": map[string]any{
+									IgnoreResourceAnnotation: "True",
 								},
 							},
 						},
@@ -466,7 +463,7 @@ func TestIgnoreResource(t *testing.T) {
 			reason: "Annotation value should support mixed case",
 			args: args{
 				res: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -477,7 +474,7 @@ func TestIgnoreResource(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: true,
@@ -486,7 +483,7 @@ func TestIgnoreResource(t *testing.T) {
 			reason: "A resource with the annotation set to not true returns false",
 			args: args{
 				res: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -497,7 +494,7 @@ func TestIgnoreResource(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: false,
@@ -506,7 +503,7 @@ func TestIgnoreResource(t *testing.T) {
 			reason: "A resource with only the label (no annotation) set to true should still be ignored for backward compatibility",
 			args: args{
 				res: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -517,7 +514,7 @@ func TestIgnoreResource(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: true,
@@ -526,7 +523,7 @@ func TestIgnoreResource(t *testing.T) {
 			reason: "A resource with only the label set to false returns false",
 			args: args{
 				res: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -537,7 +534,7 @@ func TestIgnoreResource(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: false,
@@ -546,7 +543,7 @@ func TestIgnoreResource(t *testing.T) {
 			reason: "When both annotation and label are present and set to true, annotation takes precedence (should ignore)",
 			args: args{
 				res: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -560,7 +557,7 @@ func TestIgnoreResource(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: true,
@@ -569,7 +566,7 @@ func TestIgnoreResource(t *testing.T) {
 			reason: "When annotation is false but label is true, annotation takes precedence (should NOT ignore)",
 			args: args{
 				res: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -583,7 +580,7 @@ func TestIgnoreResource(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: false,
@@ -592,7 +589,7 @@ func TestIgnoreResource(t *testing.T) {
 			reason: "When annotation is true but label is false, annotation takes precedence (should ignore)",
 			args: args{
 				res: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -606,7 +603,7 @@ func TestIgnoreResource(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: true,
