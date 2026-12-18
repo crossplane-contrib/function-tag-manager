@@ -163,11 +163,11 @@ func TestResolveAddTags(t *testing.T) {
 			},
 		},
 	}
-	f := &Function{log: logging.NewNopLogger()}
+	log := logging.NewNopLogger()
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := f.ResolveAddTags(tc.args.in, tc.args.oxr, tc.args.env)
+			got := ResolveAddTags(log, tc.args.in, tc.args.oxr, tc.args.env)
 
 			if diff := cmp.Diff(tc.want.tu, got); diff != "" {
 				t.Errorf("%s\nfResolveAddTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -468,11 +468,11 @@ func TestResolveIgnoreTags(t *testing.T) {
 		},
 	}
 
-	f := &Function{log: logging.NewNopLogger()}
+	log := logging.NewNopLogger()
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			tu := f.ResolveIgnoreTags(tc.args.in, tc.args.oxr, tc.args.observed, tc.args.env, "tags")
+			tu := ResolveIgnoreTags(log, tc.args.in, tc.args.oxr, tc.args.observed, tc.args.env, "tags")
 
 			if diff := cmp.Diff(tc.want.tu, tu); diff != "" {
 				t.Errorf("%s\nfResolveAddTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -595,11 +595,11 @@ func TestResolveRemoveTags(t *testing.T) {
 			},
 		},
 	}
-	f := &Function{log: logging.NewNopLogger()}
+	log := logging.NewNopLogger()
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := f.ResolveRemoveTags(tc.args.in, tc.args.oxr, tc.args.env)
+			got := ResolveRemoveTags(log, tc.args.in, tc.args.oxr, tc.args.env)
 
 			if diff := cmp.Diff(tc.want.keys, got, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
 				t.Errorf("%s\nfResolveRemoveTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -803,7 +803,7 @@ func TestRemoveTags(t *testing.T) {
 func TestCustomField(t *testing.T) {
 	const field = "labels"
 
-	f := &Function{log: logging.NewNopLogger()}
+	log := logging.NewNopLogger()
 
 	desired := &resource.DesiredComposed{
 		Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
@@ -849,7 +849,7 @@ func TestCustomField(t *testing.T) {
 
 	wantTU := &TagUpdater{Replace: v1beta1.Tags{"ignored": "fromObserved"}}
 
-	tu := f.ResolveIgnoreTags([]v1beta1.IgnoreTag{{Type: v1beta1.FromValue, Keys: []string{"ignored"}}}, &resource.Composite{}, observed, nil, field)
+	tu := ResolveIgnoreTags(log, []v1beta1.IgnoreTag{{Type: v1beta1.FromValue, Keys: []string{"ignored"}}}, &resource.Composite{}, observed, nil, field)
 	if diff := cmp.Diff(wantTU, tu); diff != "" {
 		t.Errorf("ResolveIgnoreTags(): -want, +got:\n%s", diff)
 	}

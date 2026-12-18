@@ -406,6 +406,147 @@ func TestRunFunctionFields(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("f.RunFunction(...): -want desired, +got desired:\n%s", diff)
 	}
+
+	// Tagging succeeded, so the Function shouldn't emit any results. Results
+	// become events on the XR, and an event on every reconcile is noise.
+	if diff := cmp.Diff([]*fnv1.Result(nil), rsp.GetResults(), protocmp.Transform()); diff != "" {
+		t.Errorf("f.RunFunction(...): -want results, +got results:\n%s", diff)
+	}
+}
+
+func TestRunFunctionTagError(t *testing.T) {
+	log := &recordingLogger{}
+	f := &Function{
+		log:    log,
+		ttl:    response.DefaultTTL,
+		filter: filters.ResourceFilter{"ec2.aws.upbound.io/VPC": {Spec: "tags", Observed: "tags"}},
+	}
+
+	req := &fnv1.RunFunctionRequest{
+		Meta: &fnv1.RequestMeta{Tag: "tag-manager"},
+		Input: resource.MustStructJSON(`{
+			"apiVersion": "tag-manger.fn.crossplane.io/v1beta1",
+			"kind": "ManagedTags",
+			"addTags": [{"type": "FromValue", "policy": "Replace", "tags": {"added": "tag"}}]
+		}`),
+		Observed: &fnv1.State{
+			Composite: &fnv1.Resource{Resource: resource.MustStructJSON(`{
+				"apiVersion": "example.crossplane.io/v1",
+				"kind": "XNetwork",
+				"metadata": {"name": "my-network"}
+			}`)},
+		},
+		Desired: &fnv1.State{
+			Resources: map[string]*fnv1.Resource{
+				// spec.forProvider isn't an object, so tags can't be added.
+				"broken": {Resource: resource.MustStructJSON(`{
+					"apiVersion": "ec2.aws.upbound.io/v1beta1",
+					"kind": "VPC",
+					"spec": {"forProvider": "invalid"}
+				}`)},
+				"vpc": {Resource: resource.MustStructJSON(`{
+					"apiVersion": "ec2.aws.upbound.io/v1beta1",
+					"kind": "VPC",
+					"spec": {"forProvider": {"tags": {"existing": "tag"}}}
+				}`)},
+			},
+		},
+	}
+
+	rsp, err := f.RunFunction(context.Background(), req)
+	if err != nil {
+		t.Fatalf("f.RunFunction(...): unexpected error: %v", err)
+	}
+
+	// A resource that can't be tagged should produce a warning, so the failure
+	// is visible without debug logging.
+	wantResults := []*fnv1.Result{{
+		Severity: fnv1.Severity_SEVERITY_WARNING,
+		Message:  `cannot add tags to composed resource "broken": spec.forProvider is not an object`,
+		Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
+	}}
+	if diff := cmp.Diff(wantResults, rsp.GetResults(), protocmp.Transform()); diff != "" {
+		t.Errorf("f.RunFunction(...): -want results, +got results:\n%s", diff)
+	}
+
+	// Other resources should still be tagged.
+	wantTags := map[string]any{"existing": "tag", "added": "tag"}
+
+	gotTags := rsp.GetDesired().GetResources()["vpc"].GetResource().AsMap()["spec"].(map[string]any)["forProvider"].(map[string]any)["tags"]
+	if diff := cmp.Diff(wantTags, gotTags); diff != "" {
+		t.Errorf("f.RunFunction(...): -want vpc tags, +got vpc tags:\n%s", diff)
+	}
+
+	// Logs about the failure should identify the XR.
+	wantXR := map[string]any{
+		"xr-apiversion": "example.crossplane.io/v1",
+		"xr-kind":       "XNetwork",
+		"xr-name":       "my-network",
+	}
+
+	entry, ok := log.find("error adding tags")
+	if !ok {
+		t.Fatalf("f.RunFunction(...): no %q log entry in %v", "error adding tags", *log.entries)
+	}
+
+	for k, want := range wantXR {
+		if got := entry[k]; got != want {
+			t.Errorf("f.RunFunction(...): log key %q: want %q, got %q", k, want, got)
+		}
+	}
+}
+
+// recordingLogger is a logging.Logger that records every entry, including
+// the key/value pairs added with WithValues.
+type recordingLogger struct {
+	kv      []any
+	entries *[]logEntry
+}
+
+type logEntry struct {
+	msg string
+	kv  map[string]any
+}
+
+func (l *recordingLogger) Info(msg string, kv ...any)  { l.record(msg, kv) }
+func (l *recordingLogger) Debug(msg string, kv ...any) { l.record(msg, kv) }
+
+func (l *recordingLogger) WithValues(kv ...any) logging.Logger {
+	l.init()
+	return &recordingLogger{kv: append(append([]any{}, l.kv...), kv...), entries: l.entries}
+}
+
+func (l *recordingLogger) init() {
+	if l.entries == nil {
+		l.entries = &[]logEntry{}
+	}
+}
+
+func (l *recordingLogger) record(msg string, kv []any) {
+	l.init()
+
+	all := append(append([]any{}, l.kv...), kv...)
+	m := make(map[string]any, len(all)/2)
+
+	for i := 0; i+1 < len(all); i += 2 {
+		if k, ok := all[i].(string); ok {
+			m[k] = all[i+1]
+		}
+	}
+
+	*l.entries = append(*l.entries, logEntry{msg: msg, kv: m})
+}
+
+func (l *recordingLogger) find(msg string) (map[string]any, bool) {
+	l.init()
+
+	for _, e := range *l.entries {
+		if e.msg == msg {
+			return e.kv, true
+		}
+	}
+
+	return nil, false
 }
 
 func TestIgnoreResource(t *testing.T) {
