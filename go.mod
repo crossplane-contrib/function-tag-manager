@@ -3,7 +3,7 @@ module github.com/crossplane-contrib/function-tag-manager
 go 1.27.3
 
 require (
-	dario.cat/mergo v1.0.2
+	dario.cat/mergo v1.1.0
 	github.com/alecthomas/kong v1.17.0
 	github.com/crossplane/crossplane-runtime/v2 v2.5.1
 	github.com/crossplane/function-sdk-go v0.7.1
