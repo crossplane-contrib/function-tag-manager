@@ -461,7 +461,7 @@ func TestRunFunctionTagError(t *testing.T) {
 	// is visible without debug logging.
 	wantResults := []*fnv1.Result{{
 		Severity: fnv1.Severity_SEVERITY_WARNING,
-		Message:  `cannot add tags to composed resource "broken": spec.forProvider is not an object`,
+		Message:  `cannot add tags to composed resource "broken": cannot get tags from spec.forProvider.tags: spec.forProvider: not an object`,
 		Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
 	}}
 	if diff := cmp.Diff(wantResults, rsp.GetResults(), protocmp.Transform()); diff != "" {
@@ -483,9 +483,9 @@ func TestRunFunctionTagError(t *testing.T) {
 		"xr-name":       "my-network",
 	}
 
-	entry, ok := log.find("error adding tags")
+	entry, ok := log.find("error updating tags")
 	if !ok {
-		t.Fatalf("f.RunFunction(...): no %q log entry in %v", "error adding tags", *log.entries)
+		t.Fatalf("f.RunFunction(...): no %q log entry in %v", "error updating tags", *log.entries)
 	}
 
 	for k, want := range wantXR {
@@ -542,6 +542,197 @@ func TestRunFunctionRemoveTagError(t *testing.T) {
 		Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
 	}}
 	if diff := cmp.Diff(wantResults, rsp.GetResults(), protocmp.Transform()); diff != "" {
+		t.Errorf("f.RunFunction(...): -want results, +got results:\n%s", diff)
+	}
+}
+
+func TestRunFunctionInvalidInput(t *testing.T) {
+	cases := map[string]struct {
+		input string
+		want  string
+	}{
+		"AddTagsMissingFromFieldPath": {
+			input: `"addTags": [{"type": "FromCompositeFieldPath", "policy": "Replace"}]`,
+			want:  "invalid Function input: addTags[0]: fromFieldPath is required when type is FromCompositeFieldPath",
+		},
+		"IgnoreTagsEmptyFromFieldPath": {
+			input: `"ignoreTags": [{"type": "FromValue", "keys": ["a"]}, {"type": "FromEnvironmentFieldPath", "fromFieldPath": ""}]`,
+			want:  "invalid Function input: ignoreTags[1]: fromFieldPath is required when type is FromEnvironmentFieldPath",
+		},
+		"RemoveTagsMissingFromFieldPath": {
+			input: `"removeTags": [{"type": "FromCompositeFieldPath"}]`,
+			want:  "invalid Function input: removeTags[0]: fromFieldPath is required when type is FromCompositeFieldPath",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := &Function{log: logging.NewNopLogger(), ttl: response.DefaultTTL, filter: filters.ResourceFilter{}}
+
+			req := &fnv1.RunFunctionRequest{
+				Input: resource.MustStructJSON(`{
+					"apiVersion": "tag-manger.fn.crossplane.io/v1beta1",
+					"kind": "ManagedTags",
+					` + tc.input + `
+				}`),
+				Observed: &fnv1.State{
+					Composite: &fnv1.Resource{Resource: resource.MustStructJSON(`{
+						"apiVersion": "example.crossplane.io/v1",
+						"kind": "XNetwork",
+						"metadata": {"name": "my-network"}
+					}`)},
+				},
+			}
+
+			rsp, err := f.RunFunction(context.Background(), req)
+			if err != nil {
+				t.Fatalf("f.RunFunction(...): unexpected error: %v", err)
+			}
+
+			want := []*fnv1.Result{{
+				Severity: fnv1.Severity_SEVERITY_FATAL,
+				Message:  tc.want,
+				Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
+			}}
+			if diff := cmp.Diff(want, rsp.GetResults(), protocmp.Transform()); diff != "" {
+				t.Errorf("f.RunFunction(...): -want results, +got results:\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestRunFunctionFieldPathWarnings(t *testing.T) {
+	f := &Function{
+		log:    logging.NewNopLogger(),
+		ttl:    response.DefaultTTL,
+		filter: filters.ResourceFilter{"ec2.aws.upbound.io/VPC": {Spec: "tags", Observed: "tags"}},
+	}
+
+	vpc := `{
+		"apiVersion": "ec2.aws.upbound.io/v1beta1",
+		"kind": "VPC",
+		"spec": {"forProvider": {"tags": {"existing": "tag"}}},
+		"status": {"atProvider": {"tags": {"existing": "tag"}}}
+	}`
+
+	req := &fnv1.RunFunctionRequest{
+		Input: resource.MustStructJSON(`{
+			"apiVersion": "tag-manger.fn.crossplane.io/v1beta1",
+			"kind": "ManagedTags",
+			"addTags": [
+				{"type": "FromCompositeFieldPath", "fromFieldPath": "spec.tags"},
+				{"type": "FromCompositeFieldPath", "fromFieldPath": "spec.optional"},
+				{"type": "FromValue", "tags": {"added": "tag"}}
+			],
+			"ignoreTags": [{"type": "FromCompositeFieldPath", "fromFieldPath": "spec.ignore"}]
+		}`),
+		Observed: &fnv1.State{
+			// spec.tags and spec.ignore have the wrong types. spec.optional
+			// doesn't exist, which isn't an error.
+			Composite: &fnv1.Resource{Resource: resource.MustStructJSON(`{
+				"apiVersion": "example.crossplane.io/v1",
+				"kind": "XNetwork",
+				"metadata": {"name": "my-network"},
+				"spec": {"tags": "not-a-map", "ignore": "not-a-list"}
+			}`)},
+			Resources: map[string]*fnv1.Resource{
+				"vpc-a": {Resource: resource.MustStructJSON(vpc)},
+				"vpc-b": {Resource: resource.MustStructJSON(vpc)},
+			},
+		},
+		Desired: &fnv1.State{
+			Resources: map[string]*fnv1.Resource{
+				"vpc-a": {Resource: resource.MustStructJSON(vpc)},
+				"vpc-b": {Resource: resource.MustStructJSON(vpc)},
+			},
+		},
+	}
+
+	rsp, err := f.RunFunction(context.Background(), req)
+	if err != nil {
+		t.Fatalf("f.RunFunction(...): unexpected error: %v", err)
+	}
+
+	// Each misconfigured field path should produce one warning. The ignoreTags
+	// lookup runs for both resources, but should only warn once.
+	want := []*fnv1.Result{
+		{
+			Severity: fnv1.Severity_SEVERITY_WARNING,
+			Message:  `cannot resolve addTags[0]: cannot read composite resource field "spec.tags": cannot unmarshal value from JSON: json: cannot unmarshal string into Go value of type v1beta1.Tags`,
+			Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
+		},
+		{
+			Severity: fnv1.Severity_SEVERITY_WARNING,
+			Message:  `cannot resolve ignoreTags[0]: cannot read composite resource field "spec.ignore": cannot unmarshal value from JSON: json: cannot unmarshal string into Go value of type []string`,
+			Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
+		},
+	}
+	if diff := cmp.Diff(want, rsp.GetResults(), protocmp.Transform()); diff != "" {
+		t.Errorf("f.RunFunction(...): -want results, +got results:\n%s", diff)
+	}
+
+	// The entries that could be read should still be applied.
+	for _, name := range []string{"vpc-a", "vpc-b"} {
+		got := rsp.GetDesired().GetResources()[name].GetResource().AsMap()["spec"].(map[string]any)["forProvider"].(map[string]any)["tags"]
+		if diff := cmp.Diff(map[string]any{"existing": "tag", "added": "tag"}, got); diff != "" {
+			t.Errorf("f.RunFunction(...): -want %s tags, +got %s tags:\n%s", name, name, diff)
+		}
+	}
+}
+
+func TestRunFunctionOneWarningPerResource(t *testing.T) {
+	f := &Function{
+		log:    logging.NewNopLogger(),
+		ttl:    response.DefaultTTL,
+		filter: filters.ResourceFilter{"ec2.aws.upbound.io/VPC": {Spec: "tags", Observed: "tags"}},
+	}
+
+	req := &fnv1.RunFunctionRequest{
+		Input: resource.MustStructJSON(`{
+			"apiVersion": "tag-manger.fn.crossplane.io/v1beta1",
+			"kind": "ManagedTags",
+			"addTags": [{"type": "FromValue", "tags": {"added": "tag"}}],
+			"ignoreTags": [{"type": "FromValue", "keys": ["external"]}],
+			"removeTags": [{"type": "FromValue", "keys": ["remove"]}]
+		}`),
+		Observed: &fnv1.State{
+			Composite: &fnv1.Resource{Resource: resource.MustStructJSON(`{
+				"apiVersion": "example.crossplane.io/v1",
+				"kind": "XNetwork",
+				"metadata": {"name": "my-network"}
+			}`)},
+			Resources: map[string]*fnv1.Resource{
+				"broken": {Resource: resource.MustStructJSON(`{
+					"apiVersion": "ec2.aws.upbound.io/v1beta1",
+					"kind": "VPC",
+					"status": {"atProvider": {"tags": {"external": "tag"}}}
+				}`)},
+			},
+		},
+		Desired: &fnv1.State{
+			Resources: map[string]*fnv1.Resource{
+				// Adding, retaining ignored and removing tags would all fail
+				// on this resource for the same reason.
+				"broken": {Resource: resource.MustStructJSON(`{
+					"apiVersion": "ec2.aws.upbound.io/v1beta1",
+					"kind": "VPC",
+					"spec": {"forProvider": "invalid"}
+				}`)},
+			},
+		},
+	}
+
+	rsp, err := f.RunFunction(context.Background(), req)
+	if err != nil {
+		t.Fatalf("f.RunFunction(...): unexpected error: %v", err)
+	}
+
+	want := []*fnv1.Result{{
+		Severity: fnv1.Severity_SEVERITY_WARNING,
+		Message:  `cannot add tags to composed resource "broken": cannot get tags from spec.forProvider.tags: spec.forProvider: not an object`,
+		Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
+	}}
+	if diff := cmp.Diff(want, rsp.GetResults(), protocmp.Transform()); diff != "" {
 		t.Errorf("f.RunFunction(...): -want results, +got results:\n%s", diff)
 	}
 }
