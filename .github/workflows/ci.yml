@@ -15,9 +15,9 @@ on:
 env:
   # Common versions. Renovate updates these via the annotations below.
   # renovate: datasource=golang-version depName=go
-  GO_VERSION: '1.27.4'
+  GO_VERSION: '1.27.5'
   # renovate: datasource=github-releases depName=golangci/golangci-lint
-  GOLANGCI_VERSION: 'v2.15.0'
+  GOLANGCI_VERSION: 'v2.16.0'
   # renovate: datasource=github-releases depName=docker/buildx
   DOCKER_BUILDX_VERSION: 'v0.39.1'
 
@@ -56,7 +56,7 @@ jobs:
         run: go mod tidy && git diff --exit-code go.mod go.sum
 
       - name: Lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@cc093231b8ee9ab1ca0dcfd8cd421bed99bc4d2d # v10
         with:
           version: ${{ env.GOLANGCI_VERSION }}
 

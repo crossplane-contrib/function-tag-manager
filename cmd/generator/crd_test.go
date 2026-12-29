@@ -8,7 +8,7 @@ import (
 	"github.com/go-git/go-billy/v6/util"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
-	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	extv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 )
 
 const fieldTags = "tags"
