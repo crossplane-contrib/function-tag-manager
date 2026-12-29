@@ -243,6 +243,33 @@ func TestAddTags(t *testing.T) {
 				err: nil,
 			},
 		},
+		"NoTagsToMerge": {
+			reason: "With no tags to merge the resource shouldn't be modified, even if spec.forProvider is malformed",
+			args: args{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec":       map[string]any{"forProvider": "invalid"},
+						},
+					}},
+				},
+				tu: TagUpdater{},
+			},
+			want: want{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec":       map[string]any{"forProvider": "invalid"},
+						},
+					}},
+				},
+				err: nil,
+			},
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -782,6 +809,64 @@ func TestRemoveTags(t *testing.T) {
 					}},
 				},
 				err: nil,
+			},
+		},
+		"ForProviderNotAnObject": {
+			reason: "A spec.forProvider that isn't an object should return an error and leave the resource unchanged",
+			args: args{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec":       map[string]any{"forProvider": "invalid"},
+						},
+					}},
+				},
+				keys: []string{"key1"},
+			},
+			want: want{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec":       map[string]any{"forProvider": "invalid"},
+						},
+					}},
+				},
+				err: cmpopts.AnyError,
+			},
+		},
+		"TagsNotAMap": {
+			reason: "A tags field that isn't a map should return an error and leave the resource unchanged",
+			args: args{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec": map[string]any{"forProvider": map[string]any{
+								"tags": []any{map[string]any{"key": "key1", "value": "value1"}},
+							}},
+						},
+					}},
+				},
+				keys: []string{"key1"},
+			},
+			want: want{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec": map[string]any{"forProvider": map[string]any{
+								"tags": []any{map[string]any{"key": "key1", "value": "value1"}},
+							}},
+						},
+					}},
+				},
+				err: cmpopts.AnyError,
 			},
 		},
 	}

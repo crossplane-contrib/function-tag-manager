@@ -496,6 +496,57 @@ func TestRunFunctionTagError(t *testing.T) {
 	}
 }
 
+func TestRunFunctionRemoveTagError(t *testing.T) {
+	f := &Function{
+		log:    logging.NewNopLogger(),
+		ttl:    response.DefaultTTL,
+		filter: filters.ResourceFilter{"ec2.aws.upbound.io/VPC": {Spec: "tags", Observed: "tags"}},
+	}
+
+	// Only removeTags is set, so there are no tags to add.
+	req := &fnv1.RunFunctionRequest{
+		Meta: &fnv1.RequestMeta{Tag: "tag-manager"},
+		Input: resource.MustStructJSON(`{
+			"apiVersion": "tag-manger.fn.crossplane.io/v1beta1",
+			"kind": "ManagedTags",
+			"removeTags": [{"type": "FromValue", "keys": ["remove"]}]
+		}`),
+		Observed: &fnv1.State{
+			Composite: &fnv1.Resource{Resource: resource.MustStructJSON(`{
+				"apiVersion": "example.crossplane.io/v1",
+				"kind": "XNetwork",
+				"metadata": {"name": "my-network"}
+			}`)},
+		},
+		Desired: &fnv1.State{
+			Resources: map[string]*fnv1.Resource{
+				// spec.forProvider isn't an object, so tags can't be removed.
+				"broken": {Resource: resource.MustStructJSON(`{
+					"apiVersion": "ec2.aws.upbound.io/v1beta1",
+					"kind": "VPC",
+					"spec": {"forProvider": "invalid"}
+				}`)},
+			},
+		},
+	}
+
+	rsp, err := f.RunFunction(context.Background(), req)
+	if err != nil {
+		t.Fatalf("f.RunFunction(...): unexpected error: %v", err)
+	}
+
+	// The only warning should be about removing tags. No tags were requested,
+	// so there should be no warning about adding them.
+	wantResults := []*fnv1.Result{{
+		Severity: fnv1.Severity_SEVERITY_WARNING,
+		Message:  `cannot remove tags from composed resource "broken": cannot get tags from spec.forProvider.tags: spec.forProvider: not an object`,
+		Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
+	}}
+	if diff := cmp.Diff(wantResults, rsp.GetResults(), protocmp.Transform()); diff != "" {
+		t.Errorf("f.RunFunction(...): -want results, +got results:\n%s", diff)
+	}
+}
+
 // recordingLogger is a logging.Logger that records every entry, including
 // the key/value pairs added with WithValues.
 type recordingLogger struct {

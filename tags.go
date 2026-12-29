@@ -7,6 +7,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/fieldpath"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 )
@@ -69,7 +70,12 @@ func ResolveAddTags(log logging.Logger, in []v1beta1.AddTag, oxr *resource.Compo
 
 // MergeTags merges tags to a Desired Composed Resource.
 // The field is the name of the spec.forProvider field that holds tags.
+// It doesn't modify the resource if there are no tags to merge.
 func MergeTags(desired *resource.DesiredComposed, tu TagUpdater, field string) error {
+	if len(tu.Retain) == 0 && len(tu.Replace) == 0 {
+		return nil
+	}
+
 	path := "spec.forProvider." + field
 
 	var desiredTags v1beta1.Tags
@@ -205,7 +211,16 @@ func RemoveTags(desired *resource.DesiredComposed, keys []string, field string) 
 
 	var desiredTags v1beta1.Tags
 
-	_ = fieldpath.Pave(desired.Resource.Object).GetValueInto(path, &desiredTags)
+	// A missing tags field means there's nothing to remove. Any other error
+	// means the field exists but can't be read as tags, so report it.
+	err := fieldpath.Pave(desired.Resource.Object).GetValueInto(path, &desiredTags)
+	if fieldpath.IsNotFound(err) {
+		return nil
+	}
+
+	if err != nil {
+		return errors.Wrapf(err, "cannot get tags from %s", path)
+	}
 
 	numTags := len(desiredTags)
 	for _, key := range keys {
