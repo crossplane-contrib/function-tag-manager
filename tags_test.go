@@ -163,11 +163,11 @@ func TestResolveAddTags(t *testing.T) {
 			},
 		},
 	}
-	f := &Function{log: logging.NewNopLogger()}
+	log := logging.NewNopLogger()
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := f.ResolveAddTags(tc.args.in, tc.args.oxr, tc.args.env)
+			got := ResolveAddTags(log, tc.args.in, tc.args.oxr, tc.args.env)
 
 			if diff := cmp.Diff(tc.want.tu, got); diff != "" {
 				t.Errorf("%s\nfResolveAddTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -237,6 +237,33 @@ func TestAddTags(t *testing.T) {
 									},
 								},
 							},
+						},
+					},
+				},
+				err: nil,
+			},
+		},
+		"NoTagsToMerge": {
+			reason: "With no tags to merge the resource shouldn't be modified, even if spec.forProvider is malformed",
+			args: args{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec":       map[string]any{"forProvider": "invalid"},
+						},
+					},
+				},
+				tu: TagUpdater{},
+			},
+			want: want{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec":       map[string]any{"forProvider": "invalid"},
 						},
 					},
 				},
@@ -468,11 +495,11 @@ func TestResolveIgnoreTags(t *testing.T) {
 		},
 	}
 
-	f := &Function{log: logging.NewNopLogger()}
+	log := logging.NewNopLogger()
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			tu := f.ResolveIgnoreTags(tc.args.in, tc.args.oxr, tc.args.observed, tc.args.env, "tags")
+			tu := ResolveIgnoreTags(log, tc.args.in, tc.args.oxr, tc.args.observed, tc.args.env, "tags")
 
 			if diff := cmp.Diff(tc.want.tu, tu); diff != "" {
 				t.Errorf("%s\nfResolveAddTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -595,11 +622,11 @@ func TestResolveRemoveTags(t *testing.T) {
 			},
 		},
 	}
-	f := &Function{log: logging.NewNopLogger()}
+	log := logging.NewNopLogger()
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := f.ResolveRemoveTags(tc.args.in, tc.args.oxr, tc.args.env)
+			got := ResolveRemoveTags(log, tc.args.in, tc.args.oxr, tc.args.env)
 
 			if diff := cmp.Diff(tc.want.keys, got, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
 				t.Errorf("%s\nfResolveRemoveTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -778,6 +805,64 @@ func TestRemoveTags(t *testing.T) {
 				err: nil,
 			},
 		},
+		"ForProviderNotAnObject": {
+			reason: "A spec.forProvider that isn't an object should return an error and leave the resource unchanged",
+			args: args{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec":       map[string]any{"forProvider": "invalid"},
+						},
+					},
+				},
+				keys: []string{"key1"},
+			},
+			want: want{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec":       map[string]any{"forProvider": "invalid"},
+						},
+					},
+				},
+				err: cmpopts.AnyError,
+			},
+		},
+		"TagsNotAMap": {
+			reason: "A tags field that isn't a map should return an error and leave the resource unchanged",
+			args: args{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec": map[string]any{"forProvider": map[string]any{
+								"tags": []any{map[string]any{"key": "key1", "value": "value1"}},
+							}},
+						},
+					},
+				},
+				keys: []string{"key1"},
+			},
+			want: want{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"spec": map[string]any{"forProvider": map[string]any{
+								"tags": []any{map[string]any{"key": "key1", "value": "value1"}},
+							}},
+						},
+					},
+				},
+				err: cmpopts.AnyError,
+			},
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -797,7 +882,7 @@ func TestRemoveTags(t *testing.T) {
 func TestCustomField(t *testing.T) {
 	const field = "labels"
 
-	f := &Function{log: logging.NewNopLogger()}
+	log := logging.NewNopLogger()
 
 	desired := &resource.DesiredComposed{
 		Resource: &composed.Unstructured{
@@ -843,7 +928,7 @@ func TestCustomField(t *testing.T) {
 
 	wantTU := &TagUpdater{Replace: v1beta1.Tags{"ignored": "fromObserved"}}
 
-	tu := f.ResolveIgnoreTags([]v1beta1.IgnoreTag{{Type: v1beta1.FromValue, Keys: []string{"ignored"}}}, &resource.Composite{}, observed, nil, field)
+	tu := ResolveIgnoreTags(log, []v1beta1.IgnoreTag{{Type: v1beta1.FromValue, Keys: []string{"ignored"}}}, &resource.Composite{}, observed, nil, field)
 	if diff := cmp.Diff(wantTU, tu); diff != "" {
 		t.Errorf("ResolveIgnoreTags(): -want, +got:\n%s", diff)
 	}

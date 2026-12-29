@@ -72,7 +72,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 	}
 
 	log := f.log.WithValues(
-		"xr-d", oxr.Resource.GetAPIVersion(),
+		"xr-apiversion", oxr.Resource.GetAPIVersion(),
 		"xr-kind", oxr.Resource.GetKind(),
 		"xr-name", oxr.Resource.GetName(),
 	)
@@ -90,7 +90,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 
 	// Process all the AddTags into 2 groups based on Policy: Replace or Retain
 	// we also need to resolve any tags coming from a Composite fieldpath
-	additionalTags := f.ResolveAddTags(in.AddTags, oxr, env)
+	additionalTags := ResolveAddTags(log, in.AddTags, oxr, env)
 
 	// The composed resources that actually exist.
 	observedComposed, err := request.GetObservedComposedResources(req)
@@ -107,7 +107,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 	}
 
 	// Resolve tags to remove once for all resources (doesn't depend on individual resources)
-	removeTags := f.ResolveRemoveTags(in.RemoveTags, oxr, env)
+	removeTags := ResolveRemoveTags(log, in.RemoveTags, oxr, env)
 
 	for name, desired := range desiredComposed {
 		if IgnoreResource(desired) {
@@ -124,15 +124,17 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		err := MergeTags(desired, additionalTags, fields.Spec)
 		if err != nil {
 			log.Debug("error adding tags", "resource", string(name), "error", err.Error())
+			response.Warning(rsp, errors.Wrapf(err, "cannot add tags to composed resource %q", name))
 		}
 
 		// Ignore tags only if there is an existing Composed resource with tags in the status
 		if observed, ok := observedComposed[name]; ok {
-			ignoreTags := f.ResolveIgnoreTags(in.IgnoreTags, oxr, &observed, env, fields.Observed)
+			ignoreTags := ResolveIgnoreTags(log, in.IgnoreTags, oxr, &observed, env, fields.Observed)
 			if ignoreTags != nil {
 				err := MergeTags(desired, *ignoreTags, fields.Spec)
 				if err != nil {
 					log.Debug("error adding tags to ignore", "resource", string(name), "error", err.Error())
+					response.Warning(rsp, errors.Wrapf(err, "cannot retain ignored tags on composed resource %q", name))
 				}
 			}
 		}
@@ -142,6 +144,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 			err := RemoveTags(desired, removeTags, fields.Spec)
 			if err != nil {
 				log.Debug("error removing tags", "resource", string(name), "error", err.Error())
+				response.Warning(rsp, errors.Wrapf(err, "cannot remove tags from composed resource %q", name))
 			}
 		}
 	}
