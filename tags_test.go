@@ -247,25 +247,25 @@ func TestAddTags(t *testing.T) {
 			reason: "With no tags to merge the resource shouldn't be modified, even if spec.forProvider is malformed",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
 							"spec":       map[string]any{"forProvider": "invalid"},
 						},
-					}},
+					},
 				},
 				tu: TagUpdater{},
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
 							"spec":       map[string]any{"forProvider": "invalid"},
 						},
-					}},
+					},
 				},
 				err: nil,
 			},
@@ -809,25 +809,25 @@ func TestRemoveTags(t *testing.T) {
 			reason: "A spec.forProvider that isn't an object should return an error and leave the resource unchanged",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
 							"spec":       map[string]any{"forProvider": "invalid"},
 						},
-					}},
+					},
 				},
 				keys: []string{"key1"},
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
 							"spec":       map[string]any{"forProvider": "invalid"},
 						},
-					}},
+					},
 				},
 				err: cmpopts.AnyError,
 			},
@@ -836,7 +836,7 @@ func TestRemoveTags(t *testing.T) {
 			reason: "A tags field that isn't a map should return an error and leave the resource unchanged",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -844,13 +844,13 @@ func TestRemoveTags(t *testing.T) {
 								"tags": []any{map[string]any{"key": "key1", "value": "value1"}},
 							}},
 						},
-					}},
+					},
 				},
 				keys: []string{"key1"},
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -858,7 +858,7 @@ func TestRemoveTags(t *testing.T) {
 								"tags": []any{map[string]any{"key": "key1", "value": "value1"}},
 							}},
 						},
-					}},
+					},
 				},
 				err: cmpopts.AnyError,
 			},
