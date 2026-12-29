@@ -142,6 +142,21 @@ The function can remove tags defined in the desired state by specifying
     fromFieldPath: removeTags
 ```
 
+### Reading from Field Paths
+
+An entry with type `FromCompositeFieldPath` or `FromEnvironmentFieldPath` must
+set `fromFieldPath`. If it doesn't, the function returns a fatal result.
+
+If the field doesn't exist, the function skips the entry without a warning, so
+the field can be optional. If the field exists but holds the wrong type, the
+function skips the entry and returns a warning, which appears as an event on
+the composite resource. `addTags` expects a map of tag keys to values.
+`ignoreTags` and `removeTags` expect a list of tag keys.
+
+If a composed resource's tags field can't be read or updated, for example
+because it isn't a map, the function leaves the resource's tags unchanged and
+returns a warning.
+
 ### TTL
 
 The function tells Crossplane how long it may cache the function's response.

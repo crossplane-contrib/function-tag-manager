@@ -167,7 +167,10 @@ func TestResolveAddTags(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := ResolveAddTags(log, tc.args.in, tc.args.oxr, tc.args.env)
+			got, errs := ResolveAddTags(log, tc.args.in, tc.args.oxr, tc.args.env)
+			if len(errs) != 0 {
+				t.Errorf("%s\nResolveAddTags(): unexpected errors: %v", tc.reason, errs)
+			}
 
 			if diff := cmp.Diff(tc.want.tu, got); diff != "" {
 				t.Errorf("%s\nfResolveAddTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -499,7 +502,10 @@ func TestResolveIgnoreTags(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			tu := ResolveIgnoreTags(log, tc.args.in, tc.args.oxr, tc.args.observed, tc.args.env, "tags")
+			tu, errs := ResolveIgnoreTags(log, tc.args.in, tc.args.oxr, tc.args.observed, tc.args.env, "tags")
+			if len(errs) != 0 {
+				t.Errorf("%s\nResolveIgnoreTags(): unexpected errors: %v", tc.reason, errs)
+			}
 
 			if diff := cmp.Diff(tc.want.tu, tu); diff != "" {
 				t.Errorf("%s\nfResolveAddTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -626,7 +632,10 @@ func TestResolveRemoveTags(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := ResolveRemoveTags(log, tc.args.in, tc.args.oxr, tc.args.env)
+			got, errs := ResolveRemoveTags(log, tc.args.in, tc.args.oxr, tc.args.env)
+			if len(errs) != 0 {
+				t.Errorf("%s\nResolveRemoveTags(): unexpected errors: %v", tc.reason, errs)
+			}
 
 			if diff := cmp.Diff(tc.want.keys, got, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
 				t.Errorf("%s\nfResolveRemoveTags(): -want err, +got err:\n%s", tc.reason, diff)
@@ -934,7 +943,7 @@ func TestCustomField(t *testing.T) {
 
 	wantTU := &TagUpdater{Replace: v1beta1.Tags{"ignored": "fromObserved"}}
 
-	tu := ResolveIgnoreTags(log, []v1beta1.IgnoreTag{{Type: v1beta1.FromValue, Keys: []string{"ignored"}}}, &resource.Composite{}, observed, nil, field)
+	tu, _ := ResolveIgnoreTags(log, []v1beta1.IgnoreTag{{Type: v1beta1.FromValue, Keys: []string{"ignored"}}}, &resource.Composite{}, observed, nil, field)
 	if diff := cmp.Diff(wantTU, tu); diff != "" {
 		t.Errorf("ResolveIgnoreTags(): -want, +got:\n%s", diff)
 	}
@@ -969,5 +978,212 @@ func TestCustomField(t *testing.T) {
 	got := map[string]any{"spec": desired.Resource.Object["spec"]}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("spec.forProvider: -want, +got:\n%s", diff)
+	}
+}
+
+// errStrings returns the messages of errs, so tests can compare them.
+func errStrings(errs []error) []string {
+	out := make([]string, 0, len(errs))
+	for _, err := range errs {
+		out = append(out, err.Error())
+	}
+
+	return out
+}
+
+// testXR returns a composite resource with the supplied spec.
+func testXR(spec map[string]any) *resource.Composite {
+	return &resource.Composite{
+		Resource: &composite.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "example.crossplane.io/v1",
+			"kind":       "XR",
+			"spec":       spec,
+		}}},
+	}
+}
+
+func TestResolveAddTagsFieldPathErrors(t *testing.T) {
+	path := "spec.tags"
+
+	type want struct {
+		tu   TagUpdater
+		errs []string
+	}
+
+	cases := map[string]struct {
+		reason string
+		in     []v1beta1.AddTag
+		oxr    *resource.Composite
+		env    *unstructured.Unstructured
+		want   want
+	}{
+		"FieldNotFound": {
+			reason: "A fromFieldPath that doesn't exist should be skipped without an error, because it's often optional",
+			in: []v1beta1.AddTag{
+				{Type: v1beta1.FromCompositeFieldPath, FromFieldPath: &path},
+				{Type: v1beta1.FromValue, Tags: v1beta1.Tags{"from": "value"}},
+			},
+			oxr:  testXR(map[string]any{}),
+			want: want{tu: TagUpdater{Replace: v1beta1.Tags{"from": "value"}}},
+		},
+		"CompositeFieldWrongType": {
+			reason: "A composite fromFieldPath that isn't a map of tags should return an error and be skipped",
+			in: []v1beta1.AddTag{
+				{Type: v1beta1.FromCompositeFieldPath, FromFieldPath: &path},
+				{Type: v1beta1.FromValue, Tags: v1beta1.Tags{"from": "value"}},
+			},
+			oxr: testXR(map[string]any{"tags": "not-a-map"}),
+			want: want{
+				tu:   TagUpdater{Replace: v1beta1.Tags{"from": "value"}},
+				errs: []string{`cannot resolve addTags[0]: cannot read composite resource field "spec.tags": cannot unmarshal value from JSON: json: cannot unmarshal string into Go value of type v1beta1.Tags`},
+			},
+		},
+		"EnvironmentFieldWrongType": {
+			reason: "An environment fromFieldPath that isn't a map of tags should return an error and be skipped",
+			in:     []v1beta1.AddTag{{Type: v1beta1.FromEnvironmentFieldPath, FromFieldPath: &path, Policy: v1beta1.ExistingTagPolicyRetain}},
+			env:    &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"tags": []any{"a"}}}},
+			want: want{
+				errs: []string{`cannot resolve addTags[0]: cannot read environment field "spec.tags": cannot unmarshal value from JSON: json: cannot unmarshal array into Go value of type v1beta1.Tags`},
+			},
+		},
+		"MissingFromFieldPath": {
+			reason: "A field path type without a fromFieldPath should return an error rather than panic",
+			in:     []v1beta1.AddTag{{Type: v1beta1.FromCompositeFieldPath}},
+			oxr:    testXR(map[string]any{}),
+			want: want{
+				errs: []string{"cannot resolve addTags[0]: fromFieldPath is required when type is FromCompositeFieldPath"},
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			tu, errs := ResolveAddTags(logging.NewNopLogger(), tc.in, tc.oxr, tc.env)
+
+			if diff := cmp.Diff(tc.want.tu, tu, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("%s\nResolveAddTags(): -want tags, +got tags:\n%s", tc.reason, diff)
+			}
+
+			if diff := cmp.Diff(tc.want.errs, errStrings(errs), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("%s\nResolveAddTags(): -want errors, +got errors:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestResolveIgnoreTagsFieldPathErrors(t *testing.T) {
+	path := "spec.ignore"
+
+	observed := &resource.ObservedComposed{
+		Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "example.crossplane.io/v1",
+			"kind":       "ManagedResource",
+			"status": map[string]any{"atProvider": map[string]any{"tags": map[string]any{
+				"fromValue": "observed",
+			}}},
+		}}},
+	}
+
+	in := []v1beta1.IgnoreTag{
+		{Type: v1beta1.FromCompositeFieldPath, FromFieldPath: &path},
+		{Type: v1beta1.FromValue, Keys: []string{"fromValue"}},
+	}
+
+	tu, errs := ResolveIgnoreTags(logging.NewNopLogger(), in, testXR(map[string]any{"ignore": "not-a-list"}), observed, nil, "tags")
+
+	// The entry that can't be read is skipped. The other entries still apply.
+	want := &TagUpdater{Replace: v1beta1.Tags{"fromValue": "observed"}}
+	if diff := cmp.Diff(want, tu, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("ResolveIgnoreTags(): -want tags, +got tags:\n%s", diff)
+	}
+
+	wantErrs := []string{`cannot resolve ignoreTags[0]: cannot read composite resource field "spec.ignore": cannot unmarshal value from JSON: json: cannot unmarshal string into Go value of type []string`}
+	if diff := cmp.Diff(wantErrs, errStrings(errs)); diff != "" {
+		t.Errorf("ResolveIgnoreTags(): -want errors, +got errors:\n%s", diff)
+	}
+}
+
+func TestResolveRemoveTagsFieldPaths(t *testing.T) {
+	xrPath := "spec.removeA"
+	envPath := "removeB"
+	badPath := "spec.bad"
+
+	type want struct {
+		keys []string
+		errs []string
+	}
+
+	cases := map[string]struct {
+		reason string
+		in     []v1beta1.RemoveTag
+		oxr    *resource.Composite
+		env    *unstructured.Unstructured
+		want   want
+	}{
+		"MultipleFieldPaths": {
+			reason: "Keys from every fromFieldPath entry should be removed, not just the last entry's",
+			in: []v1beta1.RemoveTag{
+				{Type: v1beta1.FromCompositeFieldPath, FromFieldPath: &xrPath},
+				{Type: v1beta1.FromEnvironmentFieldPath, FromFieldPath: &envPath},
+			},
+			oxr:  testXR(map[string]any{"removeA": []any{"a1", "a2"}}),
+			env:  &unstructured.Unstructured{Object: map[string]any{"removeB": []any{"b1"}}},
+			want: want{keys: []string{"a1", "a2", "b1"}},
+		},
+		"FailedEntryDoesNotReusePreviousKeys": {
+			reason: "An entry that can't be read should be skipped, not reuse the previous entry's keys",
+			in: []v1beta1.RemoveTag{
+				{Type: v1beta1.FromCompositeFieldPath, FromFieldPath: &xrPath},
+				{Type: v1beta1.FromCompositeFieldPath, FromFieldPath: &badPath},
+			},
+			oxr: testXR(map[string]any{"removeA": []any{"a1"}, "bad": "not-a-list"}),
+			want: want{
+				keys: []string{"a1"},
+				errs: []string{`cannot resolve removeTags[1]: cannot read composite resource field "spec.bad": cannot unmarshal value from JSON: json: cannot unmarshal string into Go value of type []string`},
+			},
+		},
+		"MissingFromFieldPath": {
+			reason: "A field path type without a fromFieldPath should return an error rather than panic",
+			in:     []v1beta1.RemoveTag{{Type: v1beta1.FromEnvironmentFieldPath}},
+			want: want{
+				errs: []string{"cannot resolve removeTags[0]: fromFieldPath is required when type is FromEnvironmentFieldPath"},
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			keys, errs := ResolveRemoveTags(logging.NewNopLogger(), tc.in, tc.oxr, tc.env)
+
+			if diff := cmp.Diff(tc.want.keys, keys, cmpopts.EquateEmpty(), cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
+				t.Errorf("%s\nResolveRemoveTags(): -want keys, +got keys:\n%s", tc.reason, diff)
+			}
+
+			if diff := cmp.Diff(tc.want.errs, errStrings(errs), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("%s\nResolveRemoveTags(): -want errors, +got errors:\n%s", tc.reason, diff)
+			}
+		})
+	}
+}
+
+func TestMergeTagsFieldNotAMap(t *testing.T) {
+	original := []any{map[string]any{"key": "existing", "value": "tag"}}
+	desired := &resource.DesiredComposed{
+		Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "example.crossplane.io/v1",
+			"kind":       "TagManager",
+			"spec":       map[string]any{"forProvider": map[string]any{"tags": original}},
+		}}},
+	}
+
+	err := MergeTags(desired, TagUpdater{Replace: v1beta1.Tags{"added": "tag"}}, "tags")
+	if err == nil {
+		t.Errorf("MergeTags(): want error for a tags field that isn't a map, got nil")
+	}
+
+	// The existing tags shouldn't be overwritten.
+	got := desired.Resource.Object["spec"].(map[string]any)["forProvider"].(map[string]any)["tags"]
+	if diff := cmp.Diff(original, got); diff != "" {
+		t.Errorf("MergeTags(): -want tags, +got tags:\n%s", diff)
 	}
 }

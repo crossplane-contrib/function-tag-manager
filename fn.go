@@ -57,6 +57,12 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		return rsp, nil
 	}
 
+	err = validateInput(in)
+	if err != nil {
+		response.Fatal(rsp, errors.Wrap(err, "invalid Function input"))
+		return rsp, nil
+	}
+
 	ttl, err := resolveTTL(in.TTL, f.ttl)
 	if err != nil {
 		response.Fatal(rsp, err)
@@ -90,7 +96,10 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 
 	// Process all the AddTags into 2 groups based on Policy: Replace or Retain
 	// we also need to resolve any tags coming from a Composite fieldpath
-	additionalTags := ResolveAddTags(log, in.AddTags, oxr, env)
+	additionalTags, errs := ResolveAddTags(log, in.AddTags, oxr, env)
+	for _, err := range errs {
+		response.Warning(rsp, err)
+	}
 
 	// The composed resources that actually exist.
 	observedComposed, err := request.GetObservedComposedResources(req)
@@ -107,7 +116,15 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 	}
 
 	// Resolve tags to remove once for all resources (doesn't depend on individual resources)
-	removeTags := ResolveRemoveTags(log, in.RemoveTags, oxr, env)
+	removeTags, errs := ResolveRemoveTags(log, in.RemoveTags, oxr, env)
+	for _, err := range errs {
+		response.Warning(rsp, err)
+	}
+
+	// Ignore tags are resolved for each resource, but their fromFieldPath
+	// lookups don't depend on the resource. Warn about each failure once,
+	// rather than once per resource.
+	ignoreWarned := map[string]bool{}
 
 	for name, desired := range desiredComposed {
 		if IgnoreResource(desired) {
@@ -121,31 +138,25 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 			continue
 		}
 
-		err := MergeTags(desired, additionalTags, fields.Spec)
-		if err != nil {
-			log.Debug("error adding tags", "resource", string(name), "error", err.Error())
-			response.Warning(rsp, errors.Wrapf(err, "cannot add tags to composed resource %q", name))
-		}
-
 		// Ignore tags only if there is an existing Composed resource with tags in the status
+		var ignoreTags *TagUpdater
+
 		if observed, ok := observedComposed[name]; ok {
-			ignoreTags := ResolveIgnoreTags(log, in.IgnoreTags, oxr, &observed, env, fields.Observed)
-			if ignoreTags != nil {
-				err := MergeTags(desired, *ignoreTags, fields.Spec)
-				if err != nil {
-					log.Debug("error adding tags to ignore", "resource", string(name), "error", err.Error())
-					response.Warning(rsp, errors.Wrapf(err, "cannot retain ignored tags on composed resource %q", name))
+			var errs []error
+
+			ignoreTags, errs = ResolveIgnoreTags(log, in.IgnoreTags, oxr, &observed, env, fields.Observed)
+			for _, err := range errs {
+				if !ignoreWarned[err.Error()] {
+					ignoreWarned[err.Error()] = true
+					response.Warning(rsp, err)
 				}
 			}
 		}
 
-		// Remove tags
-		if len(removeTags) > 0 {
-			err := RemoveTags(desired, removeTags, fields.Spec)
-			if err != nil {
-				log.Debug("error removing tags", "resource", string(name), "error", err.Error())
-				response.Warning(rsp, errors.Wrapf(err, "cannot remove tags from composed resource %q", name))
-			}
+		err := updateTags(name, desired, fields.Spec, additionalTags, ignoreTags, removeTags)
+		if err != nil {
+			log.Debug("error updating tags", "resource", string(name), "error", err.Error())
+			response.Warning(rsp, err)
 		}
 	}
 
@@ -158,6 +169,72 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 	log.Debug("Successfully processed tags")
 
 	return rsp, nil
+}
+
+// updateTags adds tags to, retains ignored tags on, and removes tags from the
+// named desired composed resource's spec.forProvider field. An update fails
+// when that field can't be read or written. Later updates would fail for the
+// same reason, so it returns the first failure rather than try them all.
+func updateTags(name resource.Name, desired *resource.DesiredComposed, field string, add TagUpdater, ignore *TagUpdater, remove []string) error {
+	err := MergeTags(desired, add, field)
+	if err != nil {
+		return errors.Wrapf(err, "cannot add tags to composed resource %q", name)
+	}
+
+	if ignore != nil {
+		err = MergeTags(desired, *ignore, field)
+		if err != nil {
+			return errors.Wrapf(err, "cannot retain ignored tags on composed resource %q", name)
+		}
+	}
+
+	err = RemoveTags(desired, remove, field)
+	if err != nil {
+		return errors.Wrapf(err, "cannot remove tags from composed resource %q", name)
+	}
+
+	return nil
+}
+
+// validateInput returns an error if an addTags, ignoreTags or removeTags entry
+// reads from a field path but doesn't say which one.
+func validateInput(in *v1beta1.ManagedTags) error {
+	for i, t := range in.AddTags {
+		err := validateFromFieldPath(t.GetType(), t.FromFieldPath)
+		if err != nil {
+			return errors.Wrapf(err, "addTags[%d]", i)
+		}
+	}
+
+	for i, t := range in.IgnoreTags {
+		err := validateFromFieldPath(t.GetType(), t.FromFieldPath)
+		if err != nil {
+			return errors.Wrapf(err, "ignoreTags[%d]", i)
+		}
+	}
+
+	for i, t := range in.RemoveTags {
+		err := validateFromFieldPath(t.GetType(), t.FromFieldPath)
+		if err != nil {
+			return errors.Wrapf(err, "removeTags[%d]", i)
+		}
+	}
+
+	return nil
+}
+
+// validateFromFieldPath returns an error if t reads from a field path and path
+// is unset or empty.
+func validateFromFieldPath(t v1beta1.TagManagerType, path *string) error {
+	if t != v1beta1.FromCompositeFieldPath && t != v1beta1.FromEnvironmentFieldPath {
+		return nil
+	}
+
+	if path == nil || *path == "" {
+		return errors.Errorf("fromFieldPath is required when type is %s", t)
+	}
+
+	return nil
 }
 
 // resolveTTL returns the TTL set in the Function input, or def if the input

@@ -5,7 +5,6 @@ import (
 	"github.com/crossplane-contrib/function-tag-manager/input/v1beta1"
 	"github.com/crossplane/function-sdk-go/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/fieldpath"
@@ -29,31 +28,78 @@ type TagUpdater struct {
 	Retain v1beta1.Tags
 }
 
-// ResolveAddTags returns tags that will be Retained and Replaced.
-func ResolveAddTags(log logging.Logger, in []v1beta1.AddTag, oxr *resource.Composite, env *unstructured.Unstructured) TagUpdater {
+// getFromFieldPath reads the value at path in the composite resource or the
+// environment, depending on t, into out. It returns false if the field doesn't
+// exist. That isn't an error, because fromFieldPath often refers to optional
+// fields. Any other failure, such as a field that holds the wrong type, is
+// returned as an error.
+func getFromFieldPath(t v1beta1.TagManagerType, path *string, oxr *resource.Composite, env *unstructured.Unstructured, out any) (bool, error) {
+	err := validateFromFieldPath(t, path)
+	if err != nil {
+		return false, err
+	}
+
+	var (
+		src    map[string]any
+		source string
+	)
+
+	switch t {
+	case v1beta1.FromCompositeFieldPath:
+		source = "composite resource"
+
+		if oxr != nil && oxr.Resource != nil {
+			src = oxr.Resource.Object
+		}
+	case v1beta1.FromEnvironmentFieldPath:
+		source = "environment"
+
+		if env != nil {
+			src = env.Object
+		}
+	case v1beta1.FromValue:
+		fallthrough
+	default:
+		return false, errors.Errorf("type %s doesn't read from a field path", t)
+	}
+
+	err = fieldpath.Pave(src).GetValueInto(*path, out)
+	if fieldpath.IsNotFound(err) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, errors.Wrapf(err, "cannot read %s field %q", source, *path)
+	}
+
+	return true, nil
+}
+
+// ResolveAddTags returns tags that will be Retained and Replaced. It also
+// returns an error for each fromFieldPath that exists but can't be read as
+// tags.
+func ResolveAddTags(log logging.Logger, in []v1beta1.AddTag, oxr *resource.Composite, env *unstructured.Unstructured) (TagUpdater, []error) {
 	tu := TagUpdater{}
 
-	for _, at := range in {
+	var errs []error
+
+	for i, at := range in {
 		var tags v1beta1.Tags
 
 		switch t := at.GetType(); t {
 		case v1beta1.FromValue:
 			_ = mergo.Map(&tags, at.Tags)
-		case v1beta1.FromCompositeFieldPath: // resolve fields
-			err := fieldpath.Pave(oxr.Resource.Object).GetValueInto(*at.FromFieldPath, &tags)
+		case v1beta1.FromCompositeFieldPath, v1beta1.FromEnvironmentFieldPath:
+			found, err := getFromFieldPath(t, at.FromFieldPath, oxr, env, &tags)
 			if err != nil {
-				log.Debug("Unable to read tags from Composite field", "field-path", *at.FromFieldPath, "error", err)
-			}
-		case v1beta1.FromEnvironmentFieldPath:
-			fromMap, err := runtime.DefaultUnstructuredConverter.ToUnstructured(env)
-			if err != nil {
-				log.Debug("Unable to convert Environment field to unstructured map", "field-path", *at.FromFieldPath, "error", err)
+				log.Debug("Unable to read tags from field path", "type", string(t), "error", err)
+				errs = append(errs, errors.Wrapf(err, "cannot resolve addTags[%d]", i))
+
 				continue
 			}
 
-			err = fieldpath.Pave(fromMap).GetValueInto(*at.FromFieldPath, &tags)
-			if err != nil {
-				log.Debug("Unable to read tags from Environment field", "field-path", *at.FromFieldPath, "error", err)
+			if !found {
+				log.Debug("Tags field path not found", "type", string(t), "field-path", *at.FromFieldPath)
 				continue
 			}
 		}
@@ -65,7 +111,7 @@ func ResolveAddTags(log logging.Logger, in []v1beta1.AddTag, oxr *resource.Compo
 		}
 	}
 
-	return tu
+	return tu, errs
 }
 
 // MergeTags merges tags to a Desired Composed Resource.
@@ -80,9 +126,15 @@ func MergeTags(desired *resource.DesiredComposed, tu TagUpdater, field string) e
 
 	var desiredTags v1beta1.Tags
 
-	_ = fieldpath.Pave(desired.Resource.Object).GetValueInto(path, &desiredTags)
+	// A missing tags field is fine: the merged tags create it. Any other error
+	// means the field exists but can't be read as tags. Return it rather than
+	// overwrite whatever the field holds.
+	err := fieldpath.Pave(desired.Resource.Object).GetValueInto(path, &desiredTags)
+	if err != nil && !fieldpath.IsNotFound(err) {
+		return errors.Wrapf(err, "cannot get tags from %s", path)
+	}
 
-	err := mergo.Map(&desiredTags, tu.Retain)
+	err = mergo.Map(&desiredTags, tu.Retain)
 	if err != nil {
 		return err
 	}
@@ -101,12 +153,13 @@ func MergeTags(desired *resource.DesiredComposed, tu TagUpdater, field string) e
 // The observedField is the name of the status.atProvider field that holds the
 // tags that exist on the external resource. It isn't necessarily the same as
 // the spec.forProvider field: some providers only report tags set outside
-// Crossplane in a separate field.
-func ResolveIgnoreTags(log logging.Logger, in []v1beta1.IgnoreTag, oxr *resource.Composite, observed *resource.ObservedComposed, env *unstructured.Unstructured, observedField string) *TagUpdater {
+// Crossplane in a separate field. It also returns an error for each
+// fromFieldPath that exists but can't be read as a list of keys.
+func ResolveIgnoreTags(log logging.Logger, in []v1beta1.IgnoreTag, oxr *resource.Composite, observed *resource.ObservedComposed, env *unstructured.Unstructured, observedField string) (*TagUpdater, []error) {
 	tu := &TagUpdater{}
 
 	if observed == nil {
-		return nil
+		return nil, nil
 	}
 
 	var observedTags v1beta1.Tags
@@ -114,10 +167,12 @@ func ResolveIgnoreTags(log logging.Logger, in []v1beta1.IgnoreTag, oxr *resource
 	err := fieldpath.Pave(observed.Resource.Object).GetValueInto("status.atProvider."+observedField, &observedTags)
 	if err != nil {
 		log.Debug("unable to fetch tags from observed resource", "resource", observed.Resource.GetName(), "gvk", observed.Resource.GroupVersionKind().String(), "field", "status.atProvider."+observedField, "error", err)
-		return nil
+		return nil, nil
 	}
 
-	for _, at := range in {
+	var errs []error
+
+	for i, at := range in {
 		var keys []string
 
 		tags := make(map[string]string)
@@ -125,21 +180,17 @@ func ResolveIgnoreTags(log logging.Logger, in []v1beta1.IgnoreTag, oxr *resource
 		switch t := at.GetType(); t {
 		case v1beta1.FromValue:
 			keys = at.Keys
-		case v1beta1.FromCompositeFieldPath: // resolve fields
-			err := fieldpath.Pave(oxr.Resource.Object).GetValueInto(*at.FromFieldPath, &keys)
+		case v1beta1.FromCompositeFieldPath, v1beta1.FromEnvironmentFieldPath:
+			found, err := getFromFieldPath(t, at.FromFieldPath, oxr, env, &keys)
 			if err != nil {
-				log.Debug("Unable to read tags from Composite field", "field-path", *at.FromFieldPath, "error", err)
-			}
-		case v1beta1.FromEnvironmentFieldPath:
-			fromMap, err := runtime.DefaultUnstructuredConverter.ToUnstructured(env)
-			if err != nil {
-				log.Debug("Unable to convert Environment field to unstructured map", "field-path", *at.FromFieldPath, "error", err)
+				log.Debug("Unable to read ignore tag keys from field path", "type", string(t), "error", err)
+				errs = append(errs, errors.Wrapf(err, "cannot resolve ignoreTags[%d]", i))
+
 				continue
 			}
 
-			err = fieldpath.Pave(fromMap).GetValueInto(*at.FromFieldPath, &keys)
-			if err != nil {
-				log.Debug("Unable to read tags from Environment field", "field-path", *at.FromFieldPath, "error", err)
+			if !found {
+				log.Debug("Ignore tag keys field path not found", "type", string(t), "field-path", *at.FromFieldPath)
 				continue
 			}
 		}
@@ -163,40 +214,44 @@ func ResolveIgnoreTags(log logging.Logger, in []v1beta1.IgnoreTag, oxr *resource
 		}
 	}
 
-	return tu
+	return tu, errs
 }
 
-// ResolveRemoveTags resolves the list of tag keys that will be removed.
-func ResolveRemoveTags(log logging.Logger, in []v1beta1.RemoveTag, oxr *resource.Composite, env *unstructured.Unstructured) []string {
+// ResolveRemoveTags resolves the list of tag keys that will be removed. It
+// also returns an error for each fromFieldPath that exists but can't be read
+// as a list of keys.
+func ResolveRemoveTags(log logging.Logger, in []v1beta1.RemoveTag, oxr *resource.Composite, env *unstructured.Unstructured) ([]string, []error) {
 	tagKeys := make([]string, 0)
-	tags := make([]string, 0)
 
-	for _, at := range in {
+	var errs []error
+
+	for i, at := range in {
 		switch t := at.GetType(); t {
 		case v1beta1.FromValue:
 			tagKeys = append(tagKeys, at.Keys...)
-		case v1beta1.FromCompositeFieldPath: // resolve fields
-			err := fieldpath.Pave(oxr.Resource.Object).GetValueInto(*at.FromFieldPath, &tags)
+		case v1beta1.FromCompositeFieldPath, v1beta1.FromEnvironmentFieldPath:
+			// Read each entry into its own slice, so entries add to the keys
+			// rather than overwrite the previous entry's.
+			var keys []string
+
+			found, err := getFromFieldPath(t, at.FromFieldPath, oxr, env, &keys)
 			if err != nil {
-				log.Debug("Unable to read tags from Composite field", "field-path", *at.FromFieldPath, "error", err)
+				log.Debug("Unable to read remove tag keys from field path", "type", string(t), "error", err)
+				errs = append(errs, errors.Wrapf(err, "cannot resolve removeTags[%d]", i))
+
+				continue
 			}
 
-		case v1beta1.FromEnvironmentFieldPath:
-			fromMap, err := runtime.DefaultUnstructuredConverter.ToUnstructured(env)
-			if err != nil {
-				log.Debug("Unable convert Environment field", "field-path", *at.FromFieldPath, "error", err)
+			if !found {
+				log.Debug("Remove tag keys field path not found", "type", string(t), "field-path", *at.FromFieldPath)
+				continue
 			}
 
-			err = fieldpath.Pave(fromMap).GetValueInto(*at.FromFieldPath, &tags)
-			if err != nil {
-				log.Debug("Unable to read tags from Environment field", "field-path", *at.FromFieldPath, "error", err)
-			}
+			tagKeys = append(tagKeys, keys...)
 		}
 	}
 
-	tagKeys = append(tagKeys, tags...)
-
-	return tagKeys
+	return tagKeys, errs
 }
 
 // RemoveTags removes tags from a desired composed resource based
