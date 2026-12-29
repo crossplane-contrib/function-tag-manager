@@ -101,7 +101,7 @@ func TestResolveAddTags(t *testing.T) {
 					},
 				},
 				oxr: &resource.Composite{
-					Resource: &composite.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+					Resource: &composite.Unstructured{Object: map[string]any{
 						"apiVersion": "example.crossplane.io/v1",
 						"kind":       "XR",
 						"metadata": map[string]any{
@@ -120,7 +120,7 @@ func TestResolveAddTags(t *testing.T) {
 								"optionalKey2": "fromXR2",
 							},
 						},
-					}}},
+					}},
 				},
 			},
 			want: want{
@@ -199,7 +199,7 @@ func TestAddTags(t *testing.T) {
 			reason: "A basic Test of merging and dealing with a resource with no tags",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -210,7 +210,7 @@ func TestAddTags(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				tu: TagUpdater{
 					Replace: v1beta1.Tags{"fromField": "fromXR", "fromField2": "fromXR2", "replace": "me"},
@@ -219,7 +219,7 @@ func TestAddTags(t *testing.T) {
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -241,7 +241,7 @@ func TestAddTags(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				err: nil,
 			},
@@ -250,25 +250,25 @@ func TestAddTags(t *testing.T) {
 			reason: "With no tags to merge the resource shouldn't be modified, even if spec.forProvider is malformed",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
 							"spec":       map[string]any{"forProvider": "invalid"},
 						},
-					}},
+					},
 				},
 				tu: TagUpdater{},
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
 							"spec":       map[string]any{"forProvider": "invalid"},
 						},
-					}},
+					},
 				},
 				err: nil,
 			},
@@ -324,7 +324,7 @@ func TestResolveIgnoreTags(t *testing.T) {
 				in:  []v1beta1.IgnoreTag{},
 				oxr: &resource.Composite{},
 				observed: &resource.ObservedComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "ManagedResource",
@@ -344,7 +344,7 @@ func TestResolveIgnoreTags(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: want{&TagUpdater{}},
@@ -374,7 +374,7 @@ func TestResolveIgnoreTags(t *testing.T) {
 					},
 				},
 				oxr: &resource.Composite{
-					Resource: &composite.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+					Resource: &composite.Unstructured{Object: map[string]any{
 						"apiVersion": "example.crossplane.io/v1",
 						"kind":       "XR",
 						"metadata": map[string]any{
@@ -389,10 +389,10 @@ func TestResolveIgnoreTags(t *testing.T) {
 								"XROptionalKey2",
 							},
 						},
-					}}},
+					}},
 				},
 				observed: &resource.ObservedComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "ManagedResource",
@@ -416,7 +416,7 @@ func TestResolveIgnoreTags(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 			},
 			want: want{
@@ -451,7 +451,7 @@ func TestResolveIgnoreTags(t *testing.T) {
 				},
 				oxr: &resource.Composite{},
 				observed: &resource.ObservedComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "ManagedResource",
@@ -472,7 +472,7 @@ func TestResolveIgnoreTags(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				env: &unstructured.Unstructured{Object: map[string]any{
 					"ignoreTagsReplace": []string{
@@ -584,7 +584,7 @@ func TestResolveRemoveTags(t *testing.T) {
 					},
 				},
 				oxr: &resource.Composite{
-					Resource: &composite.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+					Resource: &composite.Unstructured{Object: map[string]any{
 						"apiVersion": "example.crossplane.io/v1",
 						"kind":       "XR",
 						"metadata": map[string]any{
@@ -599,7 +599,7 @@ func TestResolveRemoveTags(t *testing.T) {
 								"fromXR2",
 							},
 						},
-					}}},
+					}},
 				},
 			},
 			want: want{
@@ -665,30 +665,6 @@ func TestRemoveTags(t *testing.T) {
 			args: args{
 				desired: &resource.DesiredComposed{
 					Resource: &composed.Unstructured{
-						Unstructured: unstructured.Unstructured{
-							Object: map[string]any{
-								"apiVersion": "example.crossplane.io/v1",
-								"kind":       "TagManager",
-								"metadata": map[string]any{
-									"name": "test-resource",
-									"annotations": map[string]any{
-										IgnoreResourceAnnotation: "False",
-									},
-								},
-								"spec": map[string]any{
-									"forProvider": map[string]any{
-										"region": "eu-south",
-									},
-								},
-							},
-						},
-					},
-				},
-				keys: []string{"key1", "key2"},
-			},
-			want: want{
-				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -704,7 +680,29 @@ func TestRemoveTags(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
+				},
+				keys: []string{"key1", "key2"},
+			},
+			want: want{
+				desired: &resource.DesiredComposed{
+					Resource: &composed.Unstructured{
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"metadata": map[string]any{
+								"name": "test-resource",
+								"annotations": map[string]any{
+									IgnoreResourceAnnotation: "False",
+								},
+							},
+							"spec": map[string]any{
+								"forProvider": map[string]any{
+									"region": "eu-south",
+								},
+							},
+						},
+					},
 				},
 				err: nil,
 			},
@@ -714,23 +712,21 @@ func TestRemoveTags(t *testing.T) {
 			args: args{
 				desired: &resource.DesiredComposed{
 					Resource: &composed.Unstructured{
-						Unstructured: unstructured.Unstructured{
-							Object: map[string]any{
-								"apiVersion": "example.crossplane.io/v1",
-								"kind":       "TagManager",
-								"metadata": map[string]any{
-									"name": "test-resource",
-									"annotations": map[string]any{
-										IgnoreResourceAnnotation: "False",
-									},
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"metadata": map[string]any{
+								"name": "test-resource",
+								"annotations": map[string]any{
+									IgnoreResourceAnnotation: "False",
 								},
-								"spec": map[string]any{
-									"forProvider": map[string]any{
-										"region": "eu-south",
-										"tags": map[string]any{
-											"key1": "value1",
-											"key2": "value2",
-										},
+							},
+							"spec": map[string]any{
+								"forProvider": map[string]any{
+									"region": "eu-south",
+									"tags": map[string]any{
+										"key1": "value1",
+										"key2": "value2",
 									},
 								},
 							},
@@ -741,7 +737,7 @@ func TestRemoveTags(t *testing.T) {
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -758,7 +754,7 @@ func TestRemoveTags(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				err: nil,
 			},
@@ -768,24 +764,22 @@ func TestRemoveTags(t *testing.T) {
 			args: args{
 				desired: &resource.DesiredComposed{
 					Resource: &composed.Unstructured{
-						Unstructured: unstructured.Unstructured{
-							Object: map[string]any{
-								"apiVersion": "example.crossplane.io/v1",
-								"kind":       "TagManager",
-								"metadata": map[string]any{
-									"name": "test-resource",
-									"annotations": map[string]any{
-										IgnoreResourceAnnotation: "False",
-									},
+						Object: map[string]any{
+							"apiVersion": "example.crossplane.io/v1",
+							"kind":       "TagManager",
+							"metadata": map[string]any{
+								"name": "test-resource",
+								"annotations": map[string]any{
+									IgnoreResourceAnnotation: "False",
 								},
-								"spec": map[string]any{
-									"forProvider": map[string]any{
-										"region": "eu-south",
-										"tags": map[string]any{
-											"key1": "value1",
-											"key2": "value2",
-											"key3": "keep",
-										},
+							},
+							"spec": map[string]any{
+								"forProvider": map[string]any{
+									"region": "eu-south",
+									"tags": map[string]any{
+										"key1": "value1",
+										"key2": "value2",
+										"key3": "keep",
 									},
 								},
 							},
@@ -796,7 +790,7 @@ func TestRemoveTags(t *testing.T) {
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -815,7 +809,7 @@ func TestRemoveTags(t *testing.T) {
 								},
 							},
 						},
-					}},
+					},
 				},
 				err: nil,
 			},
@@ -824,25 +818,25 @@ func TestRemoveTags(t *testing.T) {
 			reason: "A spec.forProvider that isn't an object should return an error and leave the resource unchanged",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
 							"spec":       map[string]any{"forProvider": "invalid"},
 						},
-					}},
+					},
 				},
 				keys: []string{"key1"},
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
 							"spec":       map[string]any{"forProvider": "invalid"},
 						},
-					}},
+					},
 				},
 				err: cmpopts.AnyError,
 			},
@@ -851,7 +845,7 @@ func TestRemoveTags(t *testing.T) {
 			reason: "A tags field that isn't a map should return an error and leave the resource unchanged",
 			args: args{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -859,13 +853,13 @@ func TestRemoveTags(t *testing.T) {
 								"tags": []any{map[string]any{"key": "key1", "value": "value1"}},
 							}},
 						},
-					}},
+					},
 				},
 				keys: []string{"key1"},
 			},
 			want: want{
 				desired: &resource.DesiredComposed{
-					Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+					Resource: &composed.Unstructured{
 						Object: map[string]any{
 							"apiVersion": "example.crossplane.io/v1",
 							"kind":       "TagManager",
@@ -873,7 +867,7 @@ func TestRemoveTags(t *testing.T) {
 								"tags": []any{map[string]any{"key": "key1", "value": "value1"}},
 							}},
 						},
-					}},
+					},
 				},
 				err: cmpopts.AnyError,
 			},
@@ -900,7 +894,7 @@ func TestCustomField(t *testing.T) {
 	log := logging.NewNopLogger()
 
 	desired := &resource.DesiredComposed{
-		Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+		Resource: &composed.Unstructured{
 			Object: map[string]any{
 				"apiVersion": "example.crossplane.io/v1",
 				"kind":       "ManagedResource",
@@ -916,11 +910,11 @@ func TestCustomField(t *testing.T) {
 					},
 				},
 			},
-		}},
+		},
 	}
 
 	observed := &resource.ObservedComposed{
-		Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{
+		Resource: &composed.Unstructured{
 			Object: map[string]any{
 				"apiVersion": "example.crossplane.io/v1",
 				"kind":       "ManagedResource",
@@ -938,7 +932,7 @@ func TestCustomField(t *testing.T) {
 					},
 				},
 			},
-		}},
+		},
 	}
 
 	wantTU := &TagUpdater{Replace: v1beta1.Tags{"ignored": "fromObserved"}}

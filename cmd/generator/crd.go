@@ -9,7 +9,7 @@ import (
 	"github.com/crossplane-contrib/function-tag-manager/cmd/generator/render"
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/util"
-	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	extv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
@@ -94,30 +94,29 @@ func ExamineFieldFromCRDVersions(f billy.Filesystem, root, field, observedField 
 }
 
 // checkFieldPath traverses the OpenAPI schema to check if a field path exists.
+// The last field in the path must be an object.
 func checkFieldPath(schema *extv1.JSONSchemaProps, path []string) bool {
 	if schema == nil || len(path) == 0 {
 		return false
 	}
-	// Get the first element of the path
-	field := path[0]
 
-	// Check if the field exists in the schema properties
-	if schema.Properties == nil {
-		return false
+	for i, field := range path {
+		// Check if the field exists in the schema properties
+		property, exists := schema.Properties[field]
+		if !exists {
+			return false
+		}
+
+		// If this is the last element in the path, we found it
+		if i == len(path)-1 {
+			return property.Type == "object"
+		}
+
+		// Otherwise, descend into the next level
+		schema = &property
 	}
 
-	property, exists := schema.Properties[field]
-	if !exists {
-		return false
-	}
-
-	// If this is the last element in the path, we found it
-	if len(path) == 1 {
-		return property.Type == "object"
-	}
-
-	// Otherwise, recurse into the next level
-	return checkFieldPath(&property, path[1:])
+	return false
 }
 
 // GetCRDVersion returns the Stored and Served version of the CRD.
