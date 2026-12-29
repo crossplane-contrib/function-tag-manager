@@ -988,11 +988,11 @@ func errStrings(errs []error) []string {
 // testXR returns a composite resource with the supplied spec.
 func testXR(spec map[string]any) *resource.Composite {
 	return &resource.Composite{
-		Resource: &composite.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+		Resource: &composite.Unstructured{Object: map[string]any{
 			"apiVersion": "example.crossplane.io/v1",
 			"kind":       "XR",
 			"spec":       spec,
-		}}},
+		}},
 	}
 }
 
@@ -1069,13 +1069,13 @@ func TestResolveIgnoreTagsFieldPathErrors(t *testing.T) {
 	path := "spec.ignore"
 
 	observed := &resource.ObservedComposed{
-		Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+		Resource: &composed.Unstructured{Object: map[string]any{
 			"apiVersion": "example.crossplane.io/v1",
 			"kind":       "ManagedResource",
 			"status": map[string]any{"atProvider": map[string]any{"tags": map[string]any{
 				"fromValue": "observed",
 			}}},
-		}}},
+		}},
 	}
 
 	in := []v1beta1.IgnoreTag{
@@ -1163,11 +1163,11 @@ func TestResolveRemoveTagsFieldPaths(t *testing.T) {
 func TestMergeTagsFieldNotAMap(t *testing.T) {
 	original := []any{map[string]any{"key": "existing", "value": "tag"}}
 	desired := &resource.DesiredComposed{
-		Resource: &composed.Unstructured{Unstructured: unstructured.Unstructured{Object: map[string]any{
+		Resource: &composed.Unstructured{Object: map[string]any{
 			"apiVersion": "example.crossplane.io/v1",
 			"kind":       "TagManager",
 			"spec":       map[string]any{"forProvider": map[string]any{"tags": original}},
-		}}},
+		}},
 	}
 
 	err := MergeTags(desired, TagUpdater{Replace: v1beta1.Tags{"added": "tag"}}, "tags")
